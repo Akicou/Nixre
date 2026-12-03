@@ -325,7 +325,7 @@ Plugin state, configs, assistant profiles, chats and the passkey vault are store
 
 ### Agent task controls
 
-Task checklist, change review, checkpoints, memory, permission presets and usage limits for the Assistant: [Agent task controls](docs/agent-task-controls.md).
+Permission presets, inline command approvals and project memory for the Assistant: [Agent task controls](docs/agent-task-controls.md).
 
 ## Instance updates
 
