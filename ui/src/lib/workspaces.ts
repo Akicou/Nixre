@@ -17,8 +17,14 @@ export function classifyWorkspacePath(path: string): WorkspaceKind {
   return 'nixre';
 }
 
+/** repoPath for a github.com repository, given its "owner/repo" full name. */
+export function githubWorkspacePath(fullName: string): string {
+  return `github/${String(fullName || '').trim()}`;
+}
+
 /** Compact display label: owner/repo for GitHub targets, path otherwise. */
 export function workspaceLabel(path: string): string {
-  if (classifyWorkspacePath(path) === 'unrestricted') return 'Unrestricted';
-  return path;
+  const p = String(path || '').trim();
+  if (classifyWorkspacePath(p) === 'unrestricted') return 'Unrestricted';
+  return p.startsWith('github/') ? p.slice('github/'.length) : p;
 }
