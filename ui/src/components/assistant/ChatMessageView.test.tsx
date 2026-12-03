@@ -130,3 +130,28 @@ it('still shows the command for older calls that have no label', () => {
   expect(screen.getByText('Ran')).toBeInTheDocument();
   expect(screen.getByText('git status')).toBeInTheDocument();
 });
+
+it('keeps only the last three tool calls on screen while working, behind a fold for the rest', () => {
+  const files = ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'];
+  const work = {
+    ...turn, content: '',
+    parts: files.map(f => ({ type: 'tool' as const, tool: { id: `t-${f}`, name: 'read_file', status: 'success' as const, argsText: `{"path":"${f}"}`, output: 'body' } })),
+  };
+  render(<ChatMessageView message={work} streaming />);
+  expect(screen.getByRole('button', { name: /Working/ })).toHaveAttribute('aria-expanded', 'true');
+
+  // The newest three are listed; the first two sit behind the fold.
+  for (const f of ['c.ts', 'd.ts', 'e.ts']) expect(screen.getByText(f)).toBeInTheDocument();
+  for (const f of ['a.ts', 'b.ts']) expect(screen.queryByText(f)).not.toBeInTheDocument();
+  const fold = screen.getByRole('button', { name: /2 earlier steps/ });
+  expect(fold).toHaveAttribute('aria-expanded', 'false');
+
+  fireEvent.click(fold);
+  for (const f of files) expect(screen.getByText(f)).toBeInTheDocument();
+  const collapse = screen.getByRole('button', { name: /Collapse 2 earlier steps/ });
+  expect(collapse).toHaveAttribute('aria-expanded', 'true');
+
+  fireEvent.click(collapse);
+  expect(screen.queryByText('a.ts')).not.toBeInTheDocument();
+  expect(screen.getByText('e.ts')).toBeInTheDocument();
+});

@@ -72,6 +72,21 @@ export type WorkItem =
   | { type: 'reasoning'; id: string; text: string }
   | { type: 'tool'; tool: ToolCall };
 
+/** How many tool calls stay visible at the end of a work block. */
+export const VISIBLE_TOOL_CALLS = 3;
+
+/**
+ * Index of the first item that stays visible, so that no more than `max` tool
+ * calls are on screen and everything before them can be folded. 0 when nothing
+ * is folded. A step still waiting on the user is never folded away.
+ */
+export function visibleFrom(items: WorkItem[], max = VISIBLE_TOOL_CALLS): number {
+  const tools = items.flatMap((item, i) => (item.type === 'tool' ? [i] : []));
+  if (tools.length <= max) return 0;
+  const from = tools[tools.length - max];
+  return items.slice(0, from).some(item => item.type === 'tool' && item.tool.status === 'approval') ? 0 : from;
+}
+
 export type Block =
   | { kind: 'work'; key: string; items: WorkItem[] }
   | { kind: 'text'; key: string; text: string };
