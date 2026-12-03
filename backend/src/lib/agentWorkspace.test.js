@@ -38,7 +38,10 @@ test('review returns a unified diff and accepting an edit writes the file', asyn
   assert.match(review.patch, /-old\n\+new/);
   assert.deepEqual(op({ op: 'apply', path: 'a.txt', before: 'old\n', content: 'new\n' }), { path: 'a.txt' });
   assert.equal(await fs.readFile(path.join(root, 'a.txt'), 'utf8'), 'new\n');
-  assert.equal(op({ op: 'checkpoint' }).error, 'Unknown workspace operation');
+}));
+test('checkpoint and restore are no longer workspace operations', async () => fixture(async (_root, op) => {
+  assert.throws(() => op({ op: 'checkpoint' }));
+  assert.throws(() => op({ op: 'restore', id: 'x'.repeat(32) }));
 }));
 test('live inspections include newly accepted files and omit deleted workspace files', async () => fixture(async (root, op) => {
   await fs.writeFile(path.join(root, 'new.js'), 'const live = 1;\n');
