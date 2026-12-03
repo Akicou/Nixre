@@ -21,7 +21,7 @@ function when(ms: number) {
 }
 
 export const ScanBadge: React.FC = () => (
-  <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface-merged text-txt-merged">
+  <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface-merged text-txt-merged">
     <ShieldAlert className="w-3 h-3" />
     security scan
   </span>
@@ -29,7 +29,7 @@ export const ScanBadge: React.FC = () => (
 
 /** Written by the assistant's issue tools on behalf of the shown author. */
 export const AgentBadge: React.FC = () => (
-  <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface-open text-txt-open">
+  <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface-open text-txt-open">
     <Bot className="w-3 h-3" />
     via assistant
   </span>
