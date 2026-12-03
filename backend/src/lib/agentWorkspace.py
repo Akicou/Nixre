@@ -1,8 +1,6 @@
 """Trusted file operations run only inside a conversation's Docker sandbox."""
-import json, os, pathlib, subprocess, sys, base64, uuid, difflib, tempfile, resource, time
+import json, os, pathlib, subprocess, sys, difflib, tempfile, resource, time
 ROOT = pathlib.Path('/workspace/repo')
-STORE = pathlib.Path('/workspace/.nixre-checkpoints')
-MAX_BYTES = 20 * 1024 * 1024
 MAX_FILES = 2000
 
 def safe(name):
@@ -25,26 +23,8 @@ def read(name):
 def files():
     data = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '-z', '--cached', '--others', '--exclude-standard'])
     names = sorted(set(x.decode() for x in data.split(b'\0') if x))
-    if len(names) > MAX_FILES: raise ValueError('Checkpoint exceeds 2000 files')
+    if len(names) > MAX_FILES: raise ValueError('Workspace exceeds 2000 files')
     return names
-
-def checkpoint():
-    snapshot, total = {}, 0
-    for name in files():
-        p = safe(name)
-        if not p.exists(): continue
-        if not p.is_file(): raise ValueError('Only regular files are supported in checkpoints')
-        size = p.stat().st_size
-        total += size
-        if total > MAX_BYTES: raise ValueError('Checkpoint exceeds 20 MiB')
-        snapshot[name] = {'data': base64.b64encode(p.read_bytes()).decode(), 'mode': p.stat().st_mode & 0o777}
-    STORE.mkdir(exist_ok=True)
-    if STORE.is_symlink(): raise ValueError('Invalid checkpoint directory')
-    ident = uuid.uuid4().hex
-    (STORE / (ident + '.json')).write_text(json.dumps(snapshot))
-    for old in sorted(STORE.glob('*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[20:]:
-        if not old.is_symlink(): old.unlink()
-    return {'id': ident, 'files': len(snapshot), 'bytes': total}
 
 def run(a):
     op = a['op']
@@ -62,33 +42,12 @@ def run(a):
             matches = log.read(1048576).decode(errors='replace').splitlines()
         if result.returncode not in (0, 1): raise ValueError('Search failed or exceeded output limit')
         return {'matches': matches}
-    if op == 'checkpoint': return checkpoint()
     if op == 'apply':
         if read(a['path']) != a['before']: raise ValueError('File changed since review; request a fresh proposal')
         dest = safe(a['path'])
-        checkpoint_result = checkpoint()
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(a['content'])
-        return {'checkpoint': checkpoint_result, 'path': a['path']}
-    if op == 'restore':
-        ident = a['id']
-        if len(ident) != 32 or any(c not in '0123456789abcdef' for c in ident): raise ValueError('Invalid checkpoint')
-        saved = STORE / (ident + '.json')
-        if STORE.is_symlink() or saved.is_symlink(): raise ValueError('Invalid checkpoint path')
-        snapshot = json.loads(saved.read_text())
-        current = files()
-        # Validate every path before modifying any file; never rewrite git history/index.
-        for name in set(current) | set(snapshot): safe(name)
-        backup = checkpoint()
-        for name in current:
-            p = safe(name)
-            if name not in snapshot and p.is_file(): p.unlink()
-        for name, entry in snapshot.items():
-            p = safe(name)
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(base64.b64decode(entry['data']))
-            p.chmod(entry['mode'])
-        return {'restored': ident, 'checkpoint': backup}
+        return {'path': a['path']}
     if op == 'checks':
         checks = []
         # Bounded discovery of root and common package directories.

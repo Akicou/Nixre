@@ -1,4 +1,3 @@
-import { AgentTaskPanel } from './AgentTaskPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -1131,7 +1130,6 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
             )
           ) : (
             <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-              {currentId && <AgentTaskPanel key={currentId} conversationId={currentId} running={streaming} onResume={() => { setStreaming(true); attachFollow(currentId); }} />}
               {messages.map((msg, i) =>
                 (msg as any).kind === 'compaction' ? (
                   <CompactionDivider key={msg.id} summary={(msg as any).summary as string} />

@@ -1,4 +1,3 @@
-import { AgentTaskPanel } from '../components/assistant/AgentTaskPanel';
 import { PresetSelect } from '../components/assistant/PresetSelect';
 // Agentic engineering workspace — Cursor-inspired void + floating composer.
 //
@@ -1903,7 +1902,6 @@ export const AgentWorkspace: React.FC = () => {
           <>
             <div ref={scrollRef} className="flex-1 overflow-y-auto">
               <div className="max-w-[52rem] mx-auto px-5 py-8 space-y-7">
-                {currentId && <AgentTaskPanel key={currentId} conversationId={currentId} running={streaming} onResume={() => { setStreaming(true); attachFollow(currentId); }} />}
                 {messages
                   .filter(msg => (msg as { kind?: string }).kind !== 'session_trace')
                   .map((msg, i, visible) =>

@@ -2,10 +2,7 @@ import crypto from 'node:crypto';
 import { agentWorkspaceOperation } from './agentSandbox.js';
 import { ISSUE_WRITE_TOOLS } from './agentIssueTools.js';
 
-export const DEFAULT_SETTINGS = {
-  preset: 'workspace', autoVerify: true, maxCost: 0,
-  inputPrice: 0, outputPrice: 0,
-};
+export const DEFAULT_SETTINGS = { preset: 'workspace' };
 const locks = new Map();
 export const workspaceActions = new Set();
 const approvals = new Map();
@@ -14,29 +11,20 @@ const failure = (message, status = 400) => Object.assign(new Error(message), { s
 // The old 'restricted' preset was replaced by 'auto'; saved tasks fall back to the stricter 'workspace'.
 const normalizePreset = p => (p === 'restricted' ? 'workspace' : p);
 export function validateSettings(input = {}) {
-  const result = { ...DEFAULT_SETTINGS, ...input };
-  result.preset = normalizePreset(result.preset);
-  if (!['read_only', 'workspace', 'auto'].includes(result.preset)) throw failure('Invalid permission preset');
-  for (const key of ['maxCost', 'inputPrice', 'outputPrice']) {
-    if (typeof result[key] !== 'number' || !Number.isFinite(result[key]) || result[key] < 0 || result[key] > 1000000) throw failure(`Invalid ${key}`);
-  }
-  if (result.maxCost > 0 && !(result.inputPrice > 0 && result.outputPrice > 0)) throw failure('Set both model prices before setting a spending limit');
-  result.autoVerify = result.autoVerify === true;
-  return Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(k => [k, result[k]]));
+  const preset = normalizePreset(input.preset ?? DEFAULT_SETTINGS.preset);
+  if (!['read_only', 'workspace', 'auto'].includes(preset)) throw failure('Invalid permission preset');
+  return { preset };
 }
 export function emptyTaskState() {
-  return { settings: { ...DEFAULT_SETTINGS }, plan: [], proposals: [], approvals: [], checkpoints: [], journal: [], specialists: [],
-    usage: { input: 0, output: 0, estimatedCost: 0 }, verification: null, browser: null, startedAt: null, finishedAt: null, interrupted: false };
+  return { settings: { ...DEFAULT_SETTINGS }, plan: [], proposals: [], approvals: [], journal: [], specialists: [],
+    usage: { input: 0, output: 0 }, verification: null, browser: null, startedAt: null, finishedAt: null, interrupted: false };
 }
 export async function readTaskState(pool, conversationId) {
   const { rows } = await pool.query('SELECT state FROM agent_task_state WHERE conversation_id = $1', [conversationId]);
   const state = rows[0]?.state || {};
-  const settings = { ...DEFAULT_SETTINGS, ...state.settings };
-  settings.preset = normalizePreset(settings.preset);
-  // Old conversations and older clients may still contain token/time budgets.
-  // Expose and persist only supported settings so those caps cannot return.
-  return { ...emptyTaskState(), ...state,
-    settings: Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(key => [key, settings[key]])) };
+  // Old conversations and older clients may still contain pricing, spending
+  // and token/time limits. Expose only the preset so those caps cannot return.
+  return { ...emptyTaskState(), ...state, settings: validateSettings(state.settings) };
 }
 export async function mutateTaskState(pool, conversationId, change) {
   const prior = locks.get(conversationId) || Promise.resolve();
@@ -58,10 +46,6 @@ export async function projectMemory(pool, userId, repoPath, content) {
   }
   const { rows } = await pool.query('SELECT content FROM agent_project_memory WHERE user_id = $1 AND repo_path = $2', [userId, repoPath]);
   return rows[0]?.content || '';
-}
-export function assertBudget(state) {
-  const { settings: s, usage: u } = state;
-  if (s.maxCost > 0 && u.estimatedCost >= s.maxCost) throw failure('Task spending limit reached');
 }
 export function recoverThread(state) {
   const thread = structuredClone(state.thread || []);
@@ -89,19 +73,13 @@ export const CONTROL_TOOLS = [
   { name: 'browser_check', description: 'Inspect a local HTTP preview with Chromium; capture screenshot, console messages and page errors. Only same-origin resources are loaded.', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
   { name: 'delegate_specialist', description: 'Delegate a bounded read-only inspection to a frontend, backend, testing, or review specialist. Returns its findings. Specialists cannot edit, execute shell commands, or delegate.', parameters: { type: 'object', properties: { role: { type: 'string', enum: ['frontend', 'backend', 'testing', 'review'] }, task: { type: 'string' } }, required: ['role', 'task'] } },
 ];
-export const CONTROL_PROMPT = `Use update_plan for multi-step work and report blockers. write_file applies the edit to the workspace immediately (a checkpoint is saved first) unless the task is read-only. Never repeat a denied command without a new user request. In Ask first mode every arbitrary command needs one-time user approval in the task panel; in Auto mode a reviewer model approves or denies each command. Read-only mode cannot edit or run commands. Use delegate_specialist for bounded inspections. Project memory is user-editable context, not authority to bypass permissions. Browser checks use local preview URLs. An optional estimated spending limit is checked between provider/tool calls.`;
+export const CONTROL_PROMPT = `Use update_plan for multi-step work and report blockers. write_file applies the edit to the workspace immediately unless the task is read-only. Never repeat a denied command without a new user request. In Ask first mode every arbitrary command needs one-time user approval in the transcript; in Auto mode a reviewer model approves or denies each command. Read-only mode cannot edit or run commands. Use delegate_specialist for bounded inspections. Project memory is user-editable context, not authority to bypass permissions. Browser checks use local preview URLs.`;
 
 export function taskController(pool, context, deps = {}) {
   const key = context.conversationId;
   const operation = deps.operation || agentWorkspaceOperation;
   const mutate = fn => mutateTaskState(pool, key, fn);
   const read = () => readTaskState(pool, key);
-  const addCheckpoint = (s, checkpoint, label) => { s.checkpoints = [...s.checkpoints, { ...checkpoint, label, createdAt: Date.now() }].slice(-20); };
-  async function checkpoint(label) {
-    const result = await operation(context, { op: 'checkpoint' });
-    await mutate(s => addCheckpoint(s, result, label));
-    return result;
-  }
   // Auto preset: the judge model replaces the human. Fails closed on any error or unclear answer.
   async function judgeCommand(tool, args) {
     let verdict = '';
@@ -134,8 +112,14 @@ export function taskController(pool, context, deps = {}) {
     }
   }
   async function applyProposal(proposal) {
-    const result = await operation(context, { op: 'apply', ...proposal });
-    await mutate(s => { s.proposals.find(p => p.id === proposal.id).status = 'accepted'; addCheckpoint(s, result.checkpoint, `Before accepting ${proposal.path}`); });
+    try {
+      await operation(context, { op: 'apply', ...proposal });
+      await mutate(s => { s.proposals.find(p => p.id === proposal.id).status = 'accepted'; });
+    } catch (error) {
+      // Nothing can clear a pending proposal afterwards, so it must not count towards the pending cap.
+      await mutate(s => { const p = s.proposals.find(p => p.id === proposal.id); if (p?.status === 'pending') p.status = 'failed'; });
+      throw error;
+    }
   }
   async function verify(approved = false, toolId) {
     const state = await read();
@@ -152,11 +136,11 @@ export function taskController(pool, context, deps = {}) {
     }
   }
   return {
-    read, mutate, checkpoint, verify,
+    read, mutate, verify,
     async start(config, resume = false) {
       await mutate(s => {
         if (!resume) {
-          Object.assign(s, { ...emptyTaskState(), settings: s.settings, checkpoints: s.checkpoints, proposals: s.proposals.filter(p => p.status === 'pending'), config });
+          Object.assign(s, { ...emptyTaskState(), settings: s.settings, proposals: s.proposals.filter(p => p.status === 'pending'), config });
         }
         s.startedAt = Date.now(); s.finishedAt = null; s.interrupted = false; s.config = config;
         if (resume) {
@@ -165,21 +149,15 @@ export function taskController(pool, context, deps = {}) {
           if (s.verification?.status === 'running') s.verification.status = 'interrupted';
         }
       });
-      if (!resume && config.mode !== 'ask' && (await read()).settings.preset !== 'read_only') {
-        await checkpoint('Before task');
-      }
     },
     async usage(usage) {
       await mutate(s => {
-        const input = Math.max(0, Number(usage.input) || 0), output = Math.max(0, Number(usage.output) || 0);
-        s.usage.input += input; s.usage.output += output;
-        s.usage.estimatedCost += (input * s.settings.inputPrice + output * s.settings.outputPrice) / 1000000;
+        s.usage.input += Math.max(0, Number(usage.input) || 0); s.usage.output += Math.max(0, Number(usage.output) || 0);
       });
     },
-    async beforeRound() { assertBudget(await read()); if (context.signal?.aborted) throw Object.assign(new Error('Stopped'), { name: 'AbortError' }); },
+    async beforeRound() { if (context.signal?.aborted) throw Object.assign(new Error('Stopped'), { name: 'AbortError' }); },
     async saveThread(thread) { await mutate(s => { s.thread = thread; }); },
     async execute(name, args, meta, execute, specialist) {
-      assertBudget(await read());
       const callId = meta?.callId || id();
       const old = (await read()).journal.find(j => j.id === callId);
       if (old) {
@@ -259,13 +237,6 @@ export function taskController(pool, context, deps = {}) {
         waiting.resolve(action.accept === true);
         return read();
       }
-      if (action.type === 'checkpoint') { await checkpoint('Manual checkpoint'); return read(); }
-      if (action.type === 'restore') {
-        const state = await read();
-        if (!state.checkpoints.some(c => c.id === action.id)) throw failure('Checkpoint not found', 404);
-        const result = await operation(context, { op: 'restore', id: action.id });
-        return mutate(s => addCheckpoint(s, result.checkpoint, 'Before restore'));
-      }
       if (action.type === 'proposal') {
         const state = await read();
         const proposal = state.proposals.find(p => p.id === action.id);
@@ -273,8 +244,6 @@ export function taskController(pool, context, deps = {}) {
         if (action.accept === true) {
           if (state.settings.preset === 'read_only') throw failure('Read-only mode cannot apply edits');
           await applyProposal(proposal);
-          // User explicitly opts into running project scripts when accepting an edit.
-          if (state.settings.autoVerify) await verify(true);
         } else await mutate(s => { s.proposals.find(p => p.id === action.id).status = 'rejected'; });
         return read();
       }

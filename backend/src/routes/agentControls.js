@@ -49,15 +49,15 @@ export function installAgentControlRoutes(api, pool, auth) {
         return;
       } else {
         const state = await control.read();
-        if (state.settings.preset === 'read_only' && ['restore', 'verify', 'browser'].includes(action.type)) throw new Error('Read-only mode cannot perform this operation');
-        if (['verify', 'proposal', 'restore', 'browser'].includes(action.type)) {
+        if (state.settings.preset === 'read_only' && ['verify', 'browser'].includes(action.type)) throw new Error('Read-only mode cannot perform this operation');
+        if (['verify', 'proposal', 'browser'].includes(action.type)) {
           const { rows } = await pool.query("SELECT value FROM prefs WHERE user_id = $1 AND key = 'assistant_profiles' LIMIT 1", [context.userId]);
           const profile = rows[0]?.value?.repoProfiles?.[context.repoPath] || {};
           if (action.type === 'proposal' && action.accept === true) {
             const proposal = state.proposals.find(p => p.id === action.id);
             if (proposal) assertWritableAgentPath(proposal.path, profile);
           }
-          if (['restore', 'proposal'].includes(action.type) && profile.canRunBash === false) throw new Error('Repository profile does not allow file edits');
+          if (action.type === 'proposal' && profile.canRunBash === false) throw new Error('Repository profile does not allow file edits');
           if (['verify', 'browser'].includes(action.type) && profile.canRunBash === false && profile.canRunTests === false) throw new Error('Repository profile does not allow execution');
         }
         await control.action(action);

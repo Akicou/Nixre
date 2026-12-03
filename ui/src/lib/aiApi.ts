@@ -15,9 +15,15 @@ export function isLocalKind(provider: string): boolean {
   return provider === 'custom' || provider === 'ollama';
 }
 
-/** Display label for a model id (sentinels get a friendly name). */
+/**
+ * Display label for a model id. Sentinels get a friendly name, and a single
+ * leading vendor segment ("deepseek/deepseek-chat") is dropped because the
+ * composer has too little room for it.
+ */
 export function modelLabel(m: string): string {
-  return m === LOCAL_MODEL ? 'loaded model ⟳' : m;
+  if (m === LOCAL_MODEL) return 'loaded model ⟳';
+  const parts = m.split('/');
+  return parts.length === 2 ? parts[1] : m;
 }
 
 export interface AiProvider {
