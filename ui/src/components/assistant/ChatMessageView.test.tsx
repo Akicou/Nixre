@@ -102,3 +102,31 @@ it('keeps the work open and the summary hidden while the turn is streaming', () 
   expect(screen.getByRole('button', { name: /Working/ })).toHaveAttribute('aria-expanded', 'true');
   expect(screen.queryByTestId('edited-files')).not.toBeInTheDocument();
 });
+
+it('shows why a command runs in place of the command, and reveals the command on expand', () => {
+  const run = {
+    ...turn, content: '',
+    parts: [{ type: 'tool' as const, tool: { id: 't3', name: 'run_command', status: 'success' as const, argsText: '{"command":"git fetch origin","label":"Seeing if remote has new changes"}', output: 'up to date' } }],
+  };
+  render(<ChatMessageView message={run} />);
+  fireEvent.click(screen.getByRole('button', { name: /Worked on 1 step/ }));
+  const row = screen.getByRole('button', { name: /Seeing if remote has new changes/ });
+  expect(row).toHaveTextContent('Seeing if remote has new changes');
+  expect(row).not.toHaveTextContent('git fetch origin');
+  expect(row).not.toHaveTextContent('Ran');
+  expect(screen.queryByText('$ git fetch origin')).not.toBeInTheDocument();
+  fireEvent.click(row);
+  expect(screen.getByText('$ git fetch origin')).toBeInTheDocument();
+  expect(screen.getByText('up to date')).toBeInTheDocument();
+});
+
+it('still shows the command for older calls that have no label', () => {
+  const run = {
+    ...turn, content: '',
+    parts: [{ type: 'tool' as const, tool: { id: 't4', name: 'run_command', status: 'success' as const, argsText: '{"command":"git status"}', output: 'clean' } }],
+  };
+  render(<ChatMessageView message={run} />);
+  fireEvent.click(screen.getByRole('button', { name: /Worked on 1 step/ }));
+  expect(screen.getByText('Ran')).toBeInTheDocument();
+  expect(screen.getByText('git status')).toBeInTheDocument();
+});

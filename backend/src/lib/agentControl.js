@@ -8,6 +8,14 @@ export const workspaceActions = new Set();
 const approvals = new Map();
 const id = () => crypto.randomUUID();
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
+const MAX_LABEL = 120;
+function runLabel(args) {
+  const missing = () => failure('run_command needs a "label": one short line telling the user what the command does for them, e.g. "Seeing if remote has changes I don\'t have"');
+  if (typeof args?.label !== 'string') throw missing();
+  const label = args.label.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL);
+  if (!label) throw missing();
+  return label;
+}
 // The old 'restricted' preset was replaced by 'auto'; saved tasks fall back to the stricter 'workspace'.
 const normalizePreset = p => (p === 'restricted' ? 'workspace' : p);
 export function validateSettings(input = {}) {
@@ -90,7 +98,11 @@ export function taskController(pool, context, deps = {}) {
     if (!allowed) throw failure(`Command denied by the auto-mode safety reviewer: ${reason}`);
   }
   async function requestApproval(tool, args, toolId) {
-    if ((await read()).settings.preset === 'auto') return judgeCommand(tool, args);
+    if ((await read()).settings.preset === 'auto') {
+      // The label is model-written text shown to the user; the judge must not see it.
+      const { label: _label, ...reviewed } = args;
+      return judgeCommand(tool, reviewed);
+    }
     const requestId = id();
     let resolveDecision;
     const decision = new Promise(resolve => { resolveDecision = resolve; });
@@ -193,7 +205,7 @@ export function taskController(pool, context, deps = {}) {
           output = `Applied ${args.path}`;
         } else if (name === 'run_command') {
           if (!['workspace', 'auto'].includes(state.settings.preset)) throw failure('This preset does not allow arbitrary shell commands');
-          await requestApproval(name, args, callId);
+          await requestApproval(name, { command: args.command, label: runLabel(args) }, callId);
           output = await execute(name, args);
         } else if (name === 'verify_project') {
           output = JSON.stringify(await verify(false, callId));

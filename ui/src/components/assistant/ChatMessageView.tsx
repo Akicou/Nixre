@@ -294,8 +294,8 @@ const ToolBlock: React.FC<ToolBlockProps> = ({ tool }) => {
         ) : (
           <XCircle className="w-3.5 h-3.5 text-feedback-error-text shrink-0" />
         )}
-        <span className="shrink-0">{step.verb}</span>
-        {step.subject && tool.status !== 'approval' && <span className="font-mono text-[11.5px] text-txt-tertiary truncate max-w-[26rem]">{step.subject}</span>}
+        <span className={step.label ? 'truncate' : 'shrink-0'}>{step.label ?? step.verb}</span>
+        {!step.label && step.subject && tool.status !== 'approval' && <span className="font-mono text-[11.5px] text-txt-tertiary truncate max-w-[26rem]">{step.subject}</span>}
         {showArgs && <span className="font-mono text-[11.5px] text-txt-tertiary truncate max-w-[26rem]">{tool.argsText}</span>}
         {tool.status === 'approval' && <span className="text-brand shrink-0">Approval needed</span>}
         {open ? (
@@ -305,6 +305,7 @@ const ToolBlock: React.FC<ToolBlockProps> = ({ tool }) => {
         )}
       </button>
       {tool.status === 'approval' && tool.approvalId && tool.conversationId && <CommandApproval key={tool.approvalId} tool={tool} />}
+      {open && step.label && step.subject && <p className="mt-1 font-mono text-[11px] text-txt-tertiary whitespace-pre-wrap break-words">$ {step.subject}</p>}
       {open && shown.length > 0 && (
         <div className="pb-2 pt-1">
           <ImageStrip images={shown} />

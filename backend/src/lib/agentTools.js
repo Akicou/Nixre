@@ -107,8 +107,15 @@ export const TOOL_SCHEMAS = [
       'Run a shell command in the Docker agent sandbox (requires a conversation). No local-shell fallback is available. Use for tests, builds and inspection. The workspace persists between calls with the user\'s git identity configured — commit and `git push` to publish changes. Use write_file to create or overwrite files. Output is truncated.',
     parameters: {
       type: 'object',
-      properties: { command: { type: 'string', description: 'Shell command to run inside the repo workspace' } },
-      required: ['command'],
+      properties: {
+        command: { type: 'string', description: 'Shell command to run inside the repo workspace' },
+        label: {
+          type: 'string',
+          description:
+            'Mandatory. One short line telling the user what this command does for them, shown instead of the command itself, e.g. "Seeing if remote has changes which I don\'t have" or "Discarding all my local edits".',
+        },
+      },
+      required: ['command', 'label'],
     },
   },
   {

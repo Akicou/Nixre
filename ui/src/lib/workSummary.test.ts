@@ -13,6 +13,14 @@ describe('describeTool', () => {
     expect(describeTool(tool('write_file', '{"path":"a.ts","action":"create"}'))).toMatchObject({ kind: 'edit', verb: 'Created' });
     expect(describeTool(tool('run_tests', '{"command":"npm test"}'))).toMatchObject({ kind: 'run', verb: 'Ran tests', subject: 'npm test' });
   });
+  it('shows why a command runs when it carries a label, and the command itself otherwise', () => {
+    expect(describeTool(tool('run_command', '{"command":"git fetch","label":"  Fetching the latest git changes "}')))
+      .toEqual({ kind: 'run', verb: 'Fetching the latest git changes', subject: 'git fetch', label: 'Fetching the latest git changes' });
+    expect(describeTool(tool('run_command', '{"command":"git fetch"}')))
+      .toEqual({ kind: 'run', verb: 'Ran', subject: 'git fetch' });
+    expect(describeTool(tool('run_command', '{"command":"git fetch","label":"   "}')))
+      .toEqual({ kind: 'run', verb: 'Ran', subject: 'git fetch' });
+  });
   it('describes issue tools without counting them as file reads or edits', () => {
     expect(describeTool(tool('list_issues', '{"query":"login"}'))).toEqual({ kind: 'search', verb: 'Listed issues', subject: 'login' });
     expect(describeTool(tool('read_issue', '{"number":7}'))).toEqual({ kind: 'other', verb: 'Read issue', subject: '#7' });

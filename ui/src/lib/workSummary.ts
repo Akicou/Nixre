@@ -11,6 +11,8 @@ export interface StepDescription {
   verb: string;
   /** The file, query or command, shown in monospace and dimmed. */
   subject: string;
+  /** Why a command runs, in the model's words. Shown instead of verb + subject. */
+  label?: string;
 }
 
 function args(tool: ToolCall): Record<string, unknown> {
@@ -39,8 +41,10 @@ export function describeTool(tool: ToolCall): StepDescription {
     case 'write_file':
       return { kind: 'edit', verb: str(a.action) === 'create' ? 'Created' : 'Edited', subject: path };
     case 'run_command':
-    case 'run_tests':
-      return { kind: 'run', verb: tool.name === 'run_tests' ? 'Ran tests' : 'Ran', subject: str(a.command) };
+    case 'run_tests': {
+      const label = str(a.label).trim();
+      return { kind: 'run', verb: label || (tool.name === 'run_tests' ? 'Ran tests' : 'Ran'), subject: str(a.command), ...(label ? { label } : {}) };
+    }
     case 'show_images':
       return { kind: 'read', verb: 'Viewed images', subject: '' };
     // Issue tools are not file reads/edits, so they stay out of the
