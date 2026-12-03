@@ -100,6 +100,11 @@ const assistantTools: PluginTool[] = [
   { name: 'show_images', description: 'Display one or more images from the repository inline in the chat.' },
   { name: 'web_search', description: 'Search the web for up-to-date docs, APIs and fixes.' },
   { name: 'read_skill', description: 'Load a repository SKILL.md when the task matches its description.' },
+  { name: 'list_issues', description: 'List issues of the hosted repository, filtered by state, text or label.' },
+  { name: 'read_issue', description: 'Read one issue with its full body and comments.' },
+  { name: 'create_issue', description: 'Open a new issue (needs write access; blocked in Plan and read-only modes).' },
+  { name: 'comment_issue', description: 'Comment on an issue (needs write access; blocked in Plan and read-only modes).' },
+  { name: 'update_issue', description: 'Close, reopen, retitle, edit or relabel an issue (needs write access).' },
 ];
 
 const providerFields: ProfileField[] = [

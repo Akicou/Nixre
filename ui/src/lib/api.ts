@@ -248,7 +248,7 @@ export interface Issue {
   body: string;
   state: 'open' | 'closed';
   labels: string[];
-  source: 'user' | 'security-scan';
+  source: 'user' | 'security-scan' | 'agent';
   author: IssueAuthor;
   created: number;
   updated: number;
@@ -259,7 +259,7 @@ export interface IssueComment {
   id: number;
   body: string;
   author: IssueAuthor;
-  source: 'user' | 'security-scan';
+  source: 'user' | 'security-scan' | 'agent';
   created: number;
 }
 

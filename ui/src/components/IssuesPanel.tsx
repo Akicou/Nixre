@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CircleDot, CircleCheck, Plus, ArrowLeft, ShieldAlert } from 'lucide-react';
+import { CircleDot, CircleCheck, Plus, ArrowLeft, ShieldAlert, Bot } from 'lucide-react';
 import { api, Issue, IssueComment } from '../lib/api';
 import { Markdown } from './Markdown';
 
@@ -24,6 +24,14 @@ export const ScanBadge: React.FC = () => (
   <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface-merged text-txt-merged">
     <ShieldAlert className="w-3 h-3" />
     security scan
+  </span>
+);
+
+/** Written by the assistant's issue tools on behalf of the shown author. */
+export const AgentBadge: React.FC = () => (
+  <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface-open text-txt-open">
+    <Bot className="w-3 h-3" />
+    via assistant
   </span>
 );
 
@@ -142,6 +150,7 @@ const IssueDetail: React.FC<{ repoPath: string; number: number; canWrite: boolea
               <div className="flex items-center gap-2 text-xs text-txt-tertiary font-mono">
                 <span className={`uppercase px-2 py-0.5 rounded font-semibold ${STATE_CLS[issue.state]}`}>{issue.state}</span>
                 {issue.source === 'security-scan' && <ScanBadge />}
+                {issue.source === 'agent' && <AgentBadge />}
                 <span>{issue.author.display_name || issue.author.uid} · {when(issue.created)}</span>
               </div>
             </div>
@@ -170,6 +179,7 @@ const IssueDetail: React.FC<{ repoPath: string; number: number; canWrite: boolea
               <div className="flex items-center gap-2 text-xs text-txt-tertiary font-mono">
                 <span className="text-txt-secondary">{c.author.display_name || c.author.uid}</span>
                 {c.source === 'security-scan' && <ScanBadge />}
+                {c.source === 'agent' && <AgentBadge />}
                 <span>{when(c.created)}</span>
               </div>
               <Markdown content={c.body} />
@@ -271,6 +281,7 @@ export const IssuesPanel: React.FC<Props> = ({ repoPath, canWrite, signedIn, sel
                   <span className="text-sm font-semibold text-txt-primary font-mono">#{i.number}</span>
                   <span className="text-sm font-medium text-txt-primary truncate">{i.title}</span>
                   {i.source === 'security-scan' && <ScanBadge />}
+                  {i.source === 'agent' && <AgentBadge />}
                 </div>
                 <div className="text-xs text-txt-tertiary font-mono">
                   by {i.author.display_name || i.author.uid}

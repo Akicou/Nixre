@@ -30,6 +30,24 @@ describe('IssuesPanel', () => {
     expect(screen.queryByRole('button', { name: /New Issue/ })).toBeNull();
   });
 
+  it('badges issues and comments the assistant wrote', async () => {
+    const agentIssue = { ...issue, number: 4, title: 'Flaky login test', source: 'agent', author: { uid: 'u', display_name: 'Jane' } };
+    api.listIssues.mockResolvedValue([agentIssue]);
+    const { unmount } = render(<IssuesPanel repoPath="acme/web" canWrite signedIn selected={null} onSelect={vi.fn()} />);
+    expect(await screen.findByText('Flaky login test')).toBeInTheDocument();
+    expect(screen.getByText('via assistant')).toBeInTheDocument();
+    expect(screen.queryByText('security scan')).toBeNull();
+    unmount();
+
+    api.getIssue.mockResolvedValue({
+      issue: { ...agentIssue, source: 'user' },
+      comments: [{ id: 1, body: 'Reproduced on main', author: { uid: 'u', display_name: 'Jane' }, source: 'agent', created: 2 }],
+    });
+    render(<IssuesPanel repoPath="acme/web" canWrite signedIn selected={4} onSelect={vi.fn()} />);
+    expect(await screen.findByText('Reproduced on main')).toBeInTheDocument();
+    expect(screen.getAllByText('via assistant')).toHaveLength(1);
+  });
+
   it('creates an issue and selects it', async () => {
     api.createIssue.mockResolvedValue(issue);
     const onSelect = vi.fn();

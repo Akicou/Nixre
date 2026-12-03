@@ -13,6 +13,15 @@ describe('describeTool', () => {
     expect(describeTool(tool('write_file', '{"path":"a.ts","action":"create"}'))).toMatchObject({ kind: 'edit', verb: 'Created' });
     expect(describeTool(tool('run_tests', '{"command":"npm test"}'))).toMatchObject({ kind: 'run', verb: 'Ran tests', subject: 'npm test' });
   });
+  it('describes issue tools without counting them as file reads or edits', () => {
+    expect(describeTool(tool('list_issues', '{"query":"login"}'))).toEqual({ kind: 'search', verb: 'Listed issues', subject: 'login' });
+    expect(describeTool(tool('read_issue', '{"number":7}'))).toEqual({ kind: 'other', verb: 'Read issue', subject: '#7' });
+    expect(describeTool(tool('create_issue', '{"title":"Flaky test"}'))).toMatchObject({ verb: 'Opened issue', subject: 'Flaky test' });
+    expect(describeTool(tool('comment_issue', '{"number":7,"body":"x"}'))).toMatchObject({ verb: 'Commented on issue', subject: '#7' });
+    expect(describeTool(tool('update_issue', '{"number":7,"state":"closed"}'))).toMatchObject({ kind: 'other', verb: 'Closed issue' });
+    expect(describeTool(tool('update_issue', '{"number":7,"labels":["bug"]}')).verb).toBe('Updated issue');
+    expect(describeTool(tool('read_issue', '{}')).subject).toBe('');
+  });
   it('survives missing or broken arguments and unknown tools', () => {
     expect(describeTool(tool('read_file', 'not json')).subject).toBe('');
     expect(describeTool({ id: 'x', name: 'create_pull_request', status: 'success' })).toMatchObject({ kind: 'other', verb: 'create pull request' });

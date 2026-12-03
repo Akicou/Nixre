@@ -5,6 +5,9 @@ import { taskController, readTaskState, mutateTaskState, projectMemory, recoverT
 import { EventEmitter } from 'node:events';
 import { decryptSecret, PROVIDERS, streamChat } from './ai.js';
 import { TOOL_SCHEMAS, executeTool, assertWritableAgentPath } from './agentTools.js';
+import { ISSUE_READ_TOOLS, ISSUE_WRITE_TOOLS } from './agentIssueTools.js';
+
+const SPECIALIST_TOOLS = ['list_files', 'read_file', 'search_code', 'read_skill', ...ISSUE_READ_TOOLS];
 import { touchSandbox, writeAttachmentFiles, extForMime } from './agentSandbox.js';
 import { getMode } from './assistantModes.js';
 import {
@@ -356,6 +359,7 @@ async function runTurn(pool, job, { prompt, images, existingUser, jobKind }) {
     }
     if (['run_command', 'verify_project'].includes(name) && permissions.canRunBash === false && permissions.canRunTests === false) throw new Error('Command execution is disabled by the repository profile');
     if (job.mode === 'plan' && ['run_command', 'verify_project', 'browser_check'].includes(name)) throw new Error('Plan mode cannot execute commands or browser checks');
+    if (job.mode === 'plan' && ISSUE_WRITE_TOOLS.includes(name)) throw new Error('Plan mode cannot change issues');
     return control.execute(name, args, meta, rawExecute, async (role, task) => {
       let report = '';
       await runAgentLoop({
@@ -363,11 +367,11 @@ async function runTurn(pool, job, { prompt, images, existingUser, jobKind }) {
         extraContext: workspaceContextBlock(ws), history: [], prompt: task,
         provider: providerRow.provider, apiKey, baseUrl: providerRow.base_url,
         model: job.model || providerRow.default_model, maxRounds: 8,
-        tools: TOOL_SCHEMAS.filter(t => ['list_files', 'read_file', 'search_code', 'read_skill'].includes(t.name)),
+        tools: TOOL_SCHEMAS.filter(t => SPECIALIST_TOOLS.includes(t.name)),
         signal: job.abort.signal,
       }, ev => { if (ev.type === 'message_text') report += ev.text; }, {
         executeTool: (name, args) => {
-          if (!['list_files', 'read_file', 'search_code', 'read_skill'].includes(name)) throw new Error('Specialists are strictly read-only');
+          if (!SPECIALIST_TOOLS.includes(name)) throw new Error('Specialists are strictly read-only');
           return rawExecute(name, args);
         }, beforeRound: control.beforeRound, onUsage: control.usage,
       });
@@ -447,11 +451,11 @@ async function runTurn(pool, job, { prompt, images, existingUser, jobKind }) {
       ? [...TOOL_SCHEMAS, ...CONTROL_TOOLS, SUBMIT_ENV_FEEDBACK_SCHEMA]
       : [...TOOL_SCHEMAS, ...CONTROL_TOOLS]
     : isPlanMode
-      ? [...TOOL_SCHEMAS.filter(t => !['write_file', 'run_command'].includes(t.name)), ...CONTROL_TOOLS.filter(t => ['update_plan', 'delegate_specialist'].includes(t.name))]
+      ? [...TOOL_SCHEMAS.filter(t => !['write_file', 'run_command', ...ISSUE_WRITE_TOOLS].includes(t.name)), ...CONTROL_TOOLS.filter(t => ['update_plan', 'delegate_specialist'].includes(t.name))]
       : null;
 
   const preset = (await control.read()).settings.preset;
-  if (tools && preset === 'read_only') tools = tools.filter(t => !['write_file', 'run_command', 'verify_project', 'browser_check'].includes(t.name));
+  if (tools && preset === 'read_only') tools = tools.filter(t => !['write_file', 'run_command', 'verify_project', 'browser_check', ...ISSUE_WRITE_TOOLS].includes(t.name));
 
   const touch = () =>
     touchSandbox({

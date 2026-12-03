@@ -7,7 +7,9 @@
 // gated behind the caller's per-repo access profile
 // (canRunBash / canRunTests; both default on), with
 // hard timeouts and output caps. web_search queries the web and is gated
-// behind canSearchWeb.
+// behind canSearchWeb. The issue tools (list/read/create/comment/update_issue,
+// see agentIssueTools.js) work on the hosted repo's tracker with the user's own
+// read/write access.
 // allowedPaths / blockedPaths restrict which repo files the read tools may
 // touch.
 //
@@ -24,6 +26,7 @@ import { webSearch } from './webSearch.js';
 import { isSandboxEnabled, runCommandInSandbox, writeFileInSandbox, readFileInSandbox, agentWorkspaceOperation } from './agentSandbox.js';
 import { getDecryptedSecret } from './userSecrets.js';
 import { READ_SKILL_SCHEMA, readSkill } from './agentSkills.js';
+import { ISSUE_TOOL_SCHEMAS, executeIssueTool } from './agentIssueTools.js';
 
 const exec = promisify(execFile);
 
@@ -151,6 +154,7 @@ export const TOOL_SCHEMAS = [
     },
   },
   READ_SKILL_SCHEMA,
+  ...ISSUE_TOOL_SCHEMAS,
 ];
 
 // --- safety -----------------------------------------------------------------
@@ -594,6 +598,10 @@ const EXECUTORS = {
   web_search: (space, repo, args) => webSearchTool(args),
   read_skill: (space, repo, args, _permissions, context) =>
     readSkill(space, repo, args?.name, undefined, context?.workspace?.dir).then(output => ({ output })),
+  ...Object.fromEntries(ISSUE_TOOL_SCHEMAS.map(t => [
+    t.name,
+    (_space, _repo, args, _permissions, context) => executeIssueTool(t.name, args, context),
+  ])),
 };
 
 // --- web_search (permission-gated) ---------------------------------------------

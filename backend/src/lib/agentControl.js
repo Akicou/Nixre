@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { agentWorkspaceOperation } from './agentSandbox.js';
+import { ISSUE_WRITE_TOOLS } from './agentIssueTools.js';
 
 export const DEFAULT_SETTINGS = {
   preset: 'workspace', autoVerify: true, maxCost: 0,
@@ -237,6 +238,9 @@ export function taskController(pool, context, deps = {}) {
             await mutate(s => { Object.assign(s.specialists.find(c => c.id === child.id), { status: 'failed', report: error.message }); });
             throw error;
           }
+        } else if (ISSUE_WRITE_TOOLS.includes(name)) {
+          if (state.settings.preset === 'read_only') throw failure('Read-only mode cannot change issues');
+          output = await execute(name, args);
         } else output = await execute(name, args);
       } catch (error) {
         await mutate(s => { Object.assign(s.journal.find(j => j.id === callId), { status: 'failed', output: error.message, finishedAt: Date.now() }); });
