@@ -32,7 +32,9 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { api, type GithubRepoInfo } from '../lib/api';
-import { classifyWorkspacePath, workspaceLabel, UNRESTRICTED_PATH } from '../lib/workspaces';
+import {
+  classifyWorkspacePath, githubWorkspacePath, workspaceLabel, UNRESTRICTED_PATH,
+} from '../lib/workspaces';
 import { isPluginLive } from '../lib/pluginPreferences';
 import {
   getActiveProviderProfile,
@@ -1516,7 +1518,7 @@ export const AgentWorkspace: React.FC = () => {
     : nixreFiltered.length > 0
       ? nixreFiltered[0].path
       : ghFiltered.length > 0
-        ? ghFiltered[0].full_name
+        ? githubWorkspacePath(ghFiltered[0].full_name)
         : null;
   const pickerHasResults =
     showUnrestrictedRow || nixreFiltered.length > 0 || ghFiltered.length > 0 ||
@@ -1549,7 +1551,7 @@ export const AgentWorkspace: React.FC = () => {
       }`}
     >
       <span className={kindDot(kind)} />
-      <span className="font-mono truncate flex-1">{value}</span>
+      <span className="font-mono truncate flex-1">{workspaceLabel(value)}</span>
       {opts.trailing}
     </button>
   );
@@ -1646,8 +1648,8 @@ export const AgentWorkspace: React.FC = () => {
                     {ghFiltered.length > 0 &&
                       sectionHeader('GitHub', <GithubMark className="w-3 h-3 shrink-0 opacity-70" />)}
                     {ghFiltered.map(r =>
-                      repoRow(`gh:${r.full_name}`, r.full_name, 'github', {
-                        selected: r.full_name === activeRepo,
+                      repoRow(`gh:${r.full_name}`, githubWorkspacePath(r.full_name), 'github', {
+                        selected: githubWorkspacePath(r.full_name) === activeRepo,
                         trailing: r.private ? (
                           <Lock className="w-3 h-3 text-txt-tertiary shrink-0" />
                         ) : undefined,

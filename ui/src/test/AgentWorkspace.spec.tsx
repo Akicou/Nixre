@@ -286,6 +286,8 @@ describe('AgentWorkspace', () => {
     expect(screen.getByText('free-form')).toBeInTheDocument();
     expect(await screen.findByText('octo/widget')).toBeInTheDocument();
     expect(screen.getByText('octo/private-repo')).toBeInTheDocument();
+    // The row reads owner/repo but must target the github/-prefixed repoPath.
+    expect(screen.getByText('octo/widget').closest('button')?.title).toBe('github/octo/widget');
 
     // Search narrows both sources.
     fireEvent.change(input, { target: { value: 'widget' } });
@@ -293,10 +295,12 @@ describe('AgentWorkspace', () => {
 
     // Selecting a GitHub repo retargets the workspace.
     fireEvent.click(screen.getByText('octo/widget'));
-    expect(await screen.findByText('octo/widget')).toBeInTheDocument();
+    const trigger = (await screen.findByText('octo/widget')).closest('button') as HTMLElement;
+    // GitHub targets get the violet dot; a bare owner/repo would classify as a hosted repo.
+    expect(trigger.querySelector('.bg-violet-400')).toBeInTheDocument();
 
     // Switch to Unrestricted mode.
-    fireEvent.click(screen.getByText('octo/widget'));
+    fireEvent.click(trigger);
     fireEvent.click(await screen.findByText('free-form'));
     expect(await screen.findByText('Unrestricted')).toBeInTheDocument();
   });
