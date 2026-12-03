@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { MessagePart, ToolCall } from './assistantEngine';
-import { countWork, describeTool, editedFiles, groupParts, summarizeWork, totalChanges } from './workSummary';
+import { countWork, describeTool, editedFiles, groupParts, summarizeWork, totalChanges, visibleFrom, type WorkItem } from './workSummary';
 
 const tool = (name: string, argsText: string, extra: Partial<ToolCall> = {}): ToolCall => ({
   id: `${name}-${argsText}`, name, status: 'success', argsText, ...extra,
@@ -60,6 +60,28 @@ describe('countWork and summarizeWork', () => {
     const c = countWork(items);
     expect(c).toMatchObject({ steps: 5, read: 2, edit: 1, run: 2, failed: 1, pending: 1 });
     expect(summarizeWork(c)).toBe('Read 2 files · Edited 1 · Ran 2 commands · 1 failed');
+  });
+});
+
+describe('visibleFrom', () => {
+  const r = (id: string): WorkItem => ({ type: 'reasoning', id, text: 'thinking' });
+  const t = (name: string, extra: Partial<ToolCall> = {}): WorkItem => ({ type: 'tool', tool: tool(name, '{}', extra) });
+
+  it('folds what comes before the last three tool calls, thinking included', () => {
+    const items = [r('r1'), t('read_file'), r('r2'), t('read_file'), t('search_code'), r('r3'), t('write_file')];
+    // The last three calls are read_file, search_code and write_file; r2 stays visible between them.
+    expect(visibleFrom(items)).toBe(3);
+  });
+
+  it('folds nothing while there are three calls or fewer', () => {
+    expect(visibleFrom([])).toBe(0);
+    expect(visibleFrom([r('r1'), t('read_file'), r('r2')])).toBe(0);
+    expect(visibleFrom([t('read_file'), t('read_file'), t('read_file')])).toBe(0);
+  });
+
+  it('never folds away a step that is waiting on the user', () => {
+    const items = [t('run_command', { status: 'approval' }), t('read_file'), t('read_file'), t('read_file'), t('read_file')];
+    expect(visibleFrom(items)).toBe(0);
   });
 });
 

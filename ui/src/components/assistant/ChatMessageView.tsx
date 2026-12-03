@@ -25,6 +25,7 @@ import {
   groupParts,
   summarizeWork,
   totalChanges,
+  visibleFrom,
   type EditedFile,
   type StepKind,
   type WorkItem,
@@ -320,14 +321,32 @@ const ToolBlock: React.FC<ToolBlockProps> = ({ tool }) => {
   );
 };
 
+/** Dashed rule with a label in the middle: the seam where folded steps begin or end. */
+const FoldRow: React.FC<{ label: string; expanded: boolean; onClick: () => void }> = ({ label, expanded, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-expanded={expanded}
+    className="group/fold flex w-full items-center gap-2.5 py-1 text-[11.5px] text-txt-tertiary hover:text-txt-secondary transition"
+  >
+    <span className="h-px flex-1 border-t border-dashed border-border-subtle group-hover/fold:border-border-mid transition-colors" />
+    <span className="shrink-0">{label}</span>
+    {expanded ? <ChevronDown className="w-3 h-3 rotate-180 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
+    <span className="h-px flex-1 border-t border-dashed border-border-subtle group-hover/fold:border-border-mid transition-colors" />
+  </button>
+);
+
 /**
  * Consecutive reasoning and tool steps, folded into one disclosure. Open while
  * the agent works or when something needs the user (approval), folded after.
+ * While open, only the last few tool calls are listed; the rest sit behind a
+ * fold row.
  */
 const WorkGroup: React.FC<{ items: WorkItem[]; live: boolean; thinkingTail: boolean }> = ({ items, live, thinkingTail }) => {
   const counts = countWork(items);
   const attention = counts.pending > 0 && items.some(i => i.type === 'tool' && i.tool.status === 'approval');
   const [open, setOpen] = useState(live || attention);
+  const [showAll, setShowAll] = useState(false);
   const wasLive = useRef(live);
   useEffect(() => {
     if (live && !wasLive.current) setOpen(true);
@@ -340,6 +359,10 @@ const WorkGroup: React.FC<{ items: WorkItem[]; live: boolean; thinkingTail: bool
   const summary = summarizeWork(counts);
   const label = live ? 'Working…' : counts.steps > 0 ? `Worked on ${counts.steps} ${counts.steps === 1 ? 'step' : 'steps'}` : 'Thought process';
   const lastIndex = items.length - 1;
+  const foldAt = visibleFrom(items);
+  const from = showAll ? 0 : foldAt;
+  const folded = items.slice(0, foldAt).filter(i => i.type === 'tool').length;
+  const foldLabel = `${folded} earlier ${folded === 1 ? 'step' : 'steps'}`;
   return (
     <div className="max-w-full" data-testid="work-group">
       <button
@@ -354,9 +377,16 @@ const WorkGroup: React.FC<{ items: WorkItem[]; live: boolean; thinkingTail: bool
       </button>
       {open && (
         <div className="mt-1.5 ml-[7px] border-l border-border-subtle pl-4 space-y-0.5">
-          {items.map((item, i) =>
+          {foldAt > 0 && (
+            <FoldRow
+              label={showAll ? `Collapse ${foldLabel}` : foldLabel}
+              expanded={showAll}
+              onClick={() => setShowAll(v => !v)}
+            />
+          )}
+          {items.slice(from).map((item, i) =>
             item.type === 'reasoning' ? (
-              <ReasoningPanel key={item.id} text={item.text} thinking={thinkingTail && i === lastIndex} />
+              <ReasoningPanel key={item.id} text={item.text} thinking={thinkingTail && i + from === lastIndex} />
             ) : (
               <ToolBlock key={item.tool.id} tool={item.tool} />
             ),
