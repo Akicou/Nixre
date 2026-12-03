@@ -24,6 +24,7 @@ function args(tool: ToolCall): Record<string, unknown> {
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const issueRef = (v: unknown): string => (typeof v === 'number' || (typeof v === 'string' && v) ? `#${v}` : '');
 
 export function describeTool(tool: ToolCall): StepDescription {
   const a = args(tool);
@@ -42,6 +43,22 @@ export function describeTool(tool: ToolCall): StepDescription {
       return { kind: 'run', verb: tool.name === 'run_tests' ? 'Ran tests' : 'Ran', subject: str(a.command) };
     case 'show_images':
       return { kind: 'read', verb: 'Viewed images', subject: '' };
+    // Issue tools are not file reads/edits, so they stay out of the
+    // "Read N files · Edited N" counts (listing counts as a search).
+    case 'list_issues':
+      return { kind: 'search', verb: 'Listed issues', subject: str(a.query) || str(a.label) || str(a.state) };
+    case 'read_issue':
+      return { kind: 'other', verb: 'Read issue', subject: issueRef(a.number) };
+    case 'create_issue':
+      return { kind: 'other', verb: 'Opened issue', subject: str(a.title) };
+    case 'comment_issue':
+      return { kind: 'other', verb: 'Commented on issue', subject: issueRef(a.number) };
+    case 'update_issue':
+      return {
+        kind: 'other',
+        verb: str(a.state) === 'closed' ? 'Closed issue' : str(a.state) === 'open' ? 'Reopened issue' : 'Updated issue',
+        subject: issueRef(a.number),
+      };
     default:
       return { kind: 'other', verb: tool.name.replace(/_/g, ' '), subject: '' };
   }

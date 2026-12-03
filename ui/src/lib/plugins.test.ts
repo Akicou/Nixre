@@ -26,6 +26,11 @@ describe('plugin registry', () => {
       'show_images',
       'web_search',
       'read_skill',
+      'list_issues',
+      'read_issue',
+      'create_issue',
+      'comment_issue',
+      'update_issue',
     ]);
     expect(isAssistantPlugin(assistant!)).toBe(true);
   });

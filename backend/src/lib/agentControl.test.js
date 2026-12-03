@@ -93,6 +93,14 @@ test('read-only preset blocks arbitrary commands without calling executors', asy
   await c.action({ type: 'settings', settings: { preset: 'read_only' } });
   await assert.rejects(c.execute('run_command', { command: 'echo hi' }, {}, () => assert.fail()), /does not allow/);
 });
+test('read-only preset blocks issue writes but still allows issue reads', async () => {
+  const c = taskController(pool(), ctx);
+  await c.action({ type: 'settings', settings: { preset: 'read_only' } });
+  for (const name of ['create_issue', 'comment_issue', 'update_issue']) {
+    await assert.rejects(c.execute(name, { number: 1, title: 't', body: 'b' }, { callId: name }, () => assert.fail()), /cannot change issues/);
+  }
+  assert.equal(await c.execute('list_issues', {}, { callId: 'li' }, () => 'listed'), 'listed');
+});
 test('legacy restricted preset is read as workspace', async () => {
   assert.equal(validateSettings({ preset: 'restricted' }).preset, 'workspace');
   const db = pool(); db.states.set('c', { settings: { preset: 'restricted' } });
