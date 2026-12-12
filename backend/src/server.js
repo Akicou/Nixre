@@ -83,6 +83,17 @@ export function createApp({ pool = sharedPool, authenticate: authenticateOverrid
   // No hop counts: a directly connected caller must not be able to supply XFF.
   app.set('trust proxy', String(process.env.TRUSTED_PROXY_CIDRS || '').split(',').map(s => s.trim()).filter(Boolean));
   app.use(securityHeaders);
+  // Malformed percent-encoding / NUL bytes in the path are a client error.
+  app.use((req, res, next) => {
+    const raw = req.url.split('?')[0];
+    try {
+      if (decodeURIComponent(raw).includes('\0')) throw new URIError('NUL');
+    } catch {
+      res.status(400).json({ message: 'Invalid URL encoding' });
+      return;
+    }
+    next();
+  });
   app.use((_req, res, next) => { res.set('X-Nixre-Revision', process.env.NIXRE_REVISION || 'unknown'); next(); });
   app.use(updateMaintenance());
   app.use(['/api/v1', '/api/sync/v1'], createRequestMiddleware(authenticate));
@@ -158,6 +169,18 @@ export function requestErrorHandler(err, _req, res, next) {
   if (res.headersSent) return next(err);
   if (err.type === 'entity.too.large') return res.status(413).json({ message: 'Request body is too large' });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ message: 'Invalid JSON body' });
+  if (err instanceof URIError || err.code === 'ERR_INVALID_URL') {
+    return res.status(400).json({ message: 'Invalid URL encoding' });
+  }
+  // Postgres data exceptions (class 22: bad integer syntax, out of range,
+  // negative LIMIT, ...) are client input errors, never a server fault, and
+  // must not leak raw SQL driver text.
+  if (typeof err.code === 'string' && /^22/.test(err.code)) {
+    return res.status(400).json({ message: 'Invalid request parameter' });
+  }
+  if (err.status >= 400 && err.status < 500 && (err.expose || err.exposeMessage !== false) && !err.code) {
+    return res.status(err.status).json({ message: err.message });
+  }
   if (err.status >= 400 && err.status < 500 && err.expose) {
     return res.status(err.status).json({ message: err.message });
   }

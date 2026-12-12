@@ -165,8 +165,8 @@ export const PullRequestDetail: React.FC<PullRequestDetailProps> = ({ repoPath, 
                 />
                 <span className="font-medium text-txt-primary truncate">{st.context}</span>
                 <span className="text-txt-tertiary truncate">{st.description}</span>
-                {st.target_url && (
-                  <a href={st.target_url} className="ml-auto shrink-0 text-brand hover:underline">
+                {st.target_url && /^(https?:\/\/|\/(?!\/))/i.test(st.target_url) && (
+                  <a href={st.target_url} rel="noopener noreferrer" className="ml-auto shrink-0 text-brand hover:underline">
                     Details
                   </a>
                 )}

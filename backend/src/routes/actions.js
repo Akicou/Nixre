@@ -388,7 +388,13 @@ export function actionsRoutes(pool, authenticate, deps = {}) {
     }
     const { store } = await getRuntime();
     const context = String(req.body?.context || 'default').slice(0, 255);
-    await store.setStatus(repo.id, sha, context, state, String(req.body?.description || ''), String(req.body?.target_url || ''));
+    const targetUrl = String(req.body?.target_url || '').trim();
+    // Only http(s) or same-origin absolute paths: a `javascript:` URL would be stored XSS.
+    if (targetUrl && !/^https?:\/\/\S+$/i.test(targetUrl) && !/^\/(?!\/)\S*$/.test(targetUrl)) {
+      res.status(400).json({ message: 'target_url must be an http(s) URL or an absolute path' });
+      return;
+    }
+    await store.setStatus(repo.id, sha, context, state, String(req.body?.description || ''), targetUrl);
     res.status(201).json({ sha, context, state });
   }));
 
