@@ -37,13 +37,16 @@ export function internalRoutes(pool, authenticate) {
   // AuthorizedKeysCommand in the nixre-ssh container.
   api.get('/internal/keys/all', internalAuth, async (_req, res) => {
     const { rows } = await pool.query(
-      'SELECT user_uid, content FROM public_keys ORDER BY user_uid, created',
+      `SELECT pk.user_uid, pk.content FROM public_keys pk
+       JOIN users u ON u.uid = pk.user_uid
+       WHERE u.blocked = FALSE ORDER BY pk.user_uid, pk.created`,
     );
-    const lines = rows.map(r => {
+    const lines = rows.flatMap(r => {
       const owner = r.user_uid.replace(/[^a-z0-9-_.]/gi, '');
-      const key = r.content.trim();
-      const opts = 'no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty';
-      return `command="/srv/nixre-git-shell ${owner}",${opts} ${key}`;
+      const key = normalizeSshKey(r.content);
+      if (!key) return [];
+      const opts = 'restrict,no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty';
+      return [`command="/srv/nixre-git-shell ${owner}",${opts} ${key}`];
     });
     res.type('text/plain').send(lines.map(l => `${l}\n`).join(''));
   });
@@ -57,6 +60,11 @@ export function internalRoutes(pool, authenticate) {
       [space, repo],
     );
     if (rows.length === 0) {
+      res.json({ exists: false, read: false, write: false });
+      return;
+    }
+    const active = await pool.query('SELECT 1 FROM users WHERE uid = $1 AND blocked = FALSE', [uid]);
+    if (active.rows.length === 0) {
       res.json({ exists: false, read: false, write: false });
       return;
     }

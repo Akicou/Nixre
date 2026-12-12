@@ -26,6 +26,7 @@ export function tunnelCnameTarget() {
 
 async function cfFetch(path, opts = {}) {
   const res = await fetch(`${API}${path}`, {
+    signal: AbortSignal.timeout(10_000),
     ...opts,
     headers: {
       Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
@@ -44,8 +45,9 @@ async function cfFetch(path, opts = {}) {
 // Walk suffixes upward from the full hostname until a zone the token can see
 // matches: app.staging.example.com -> staging.example.com -> example.com.
 export async function findZoneId(domain) {
-  const labels = domain.split('.');
-  for (let i = 1; i < labels.length - 1; i++) {
+  const clean = String(domain || '').trim().toLowerCase().replace(/\.$/, '');
+  const labels = clean.split('.').filter(Boolean);
+  for (let i = 0; i < labels.length - 1; i++) {
     const candidate = labels.slice(i).join('.');
     const zones = await cfFetch(`/zones?name=${encodeURIComponent(candidate)}`);
     if (zones.length) return { zoneId: zones[0].id, zoneName: zones[0].name };

@@ -29,12 +29,33 @@ export function smartHttp(pool, authenticate) {
       res.status(400).send('bad git path');
       return;
     }
-    const [, space, repoUid, tail] = match;
-    const service = (tail || '').replace(/^\//, '');
-    const serviceFromQuery = url.searchParams.get('service') || '';
-    // Write = git-receive-pack (the hint is in the tail for the POST, or in
-    // the `service=` query param on the leading info/refs request during push).
-    const isWrite = service === 'git-receive-pack' || serviceFromQuery === 'git-receive-pack';
+    const [, space, repoUid, tail = ''] = match;
+    // Strict allowlist of canonical smart-HTTP requests. Anything else
+    // (double slashes, duplicate `service=` params, dumb-HTTP paths) is
+    // rejected so the write check below cannot be bypassed by a path git
+    // http-backend would still route to git-receive-pack.
+    const services = url.searchParams.getAll('service');
+    let service;
+    let canonicalQuery = '';
+    if (req.method === 'GET' && tail === '/info/refs') {
+      if (services.length !== 1 || !['git-upload-pack', 'git-receive-pack'].includes(services[0])
+        || [...url.searchParams.keys()].length !== 1) {
+        res.status(400).send('bad git request');
+        return;
+      }
+      service = services[0];
+      canonicalQuery = `service=${service}`;
+    } else if (req.method === 'POST' && (tail === '/git-upload-pack' || tail === '/git-receive-pack')) {
+      if (url.search !== '') {
+        res.status(400).send('bad git request');
+        return;
+      }
+      service = tail.slice(1);
+    } else {
+      res.status(400).send('bad git request');
+      return;
+    }
+    const isWrite = service === 'git-receive-pack';
 
     // Look up the repo first — we need its visibility to decide whether an
     // anonymous read is allowed before we require credentials.
@@ -48,10 +69,10 @@ export function smartHttp(pool, authenticate) {
     let user = null;
     let authKind = null;
     const authHeader = req.headers.authorization || '';
-    if (authHeader.startsWith('Basic ')) {
-      const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
+    if (/^basic\s+/i.test(authHeader)) {
+      const decoded = Buffer.from(authHeader.replace(/^basic\s+/i, ''), 'base64').toString('utf8');
       const idx = decoded.indexOf(':');
-      if (idx > 0) {
+      if (idx >= 0) {
         const token = decoded.slice(idx + 1);
         const { resolveBearer } = await import('../lib/auth.js');
         const resolved = await resolveBearer(pool, token);
@@ -100,13 +121,13 @@ export function smartHttp(pool, authenticate) {
     void authKind;
 
     // --- run git http-backend (CGI) -------------------------------------------
-    const pathInfo = `/${space}/${repoUid}.git${service ? `/${service}` : ''}`;
+    const pathInfo = `/${space}/${repoUid}.git${tail}`;
     const env = {
       GIT_PROJECT_ROOT: process.env.REPOS_ROOT || '/data/repos',
       GIT_HTTP_EXPORT_ALL: '1',
       PATH_INFO: pathInfo,
       REQUEST_METHOD: req.method,
-      QUERY_STRING: url.searchParams.toString(),
+      QUERY_STRING: canonicalQuery,
       CONTENT_TYPE: req.headers['content-type'] || '',
       CONTENT_LENGTH: String(req.headers['content-length'] || ''),
       REMOTE_USER: user ? user.uid : 'anonymous',
@@ -115,7 +136,16 @@ export function smartHttp(pool, authenticate) {
       GIT_COMMITTER_EMAIL: (user && user.email) || '',
     };
 
-    const cgi = spawn('git', ['http-backend'], { env: { ...process.env, ...env } });
+    // Minimal environment: never expose DATABASE_URL / AI_SECRET / tokens to
+    // git or the hooks it spawns.
+    const baseEnv = {};
+    for (const k of ['PATH', 'HOME', 'LANG', 'REPOS_ROOT', 'CORE_URL', 'INTERNAL_TOKEN', 'SystemRoot', 'TEMP', 'TMP']) {
+      if (process.env[k] !== undefined) baseEnv[k] = process.env[k];
+    }
+    const cgi = spawn('git', ['http-backend'], { env: { ...baseEnv, ...env } });
+    cgi.on('error', () => { if (!res.headersSent) res.status(500).end('git http-backend failed'); });
+    cgi.stdin.on('error', () => {});
+    res.on('close', () => { if (!res.writableEnded) cgi.kill('SIGTERM'); });
     req.pipe(cgi.stdin);
 
     // Parse CGI headers from the first chunk, then stream the rest.
@@ -126,12 +156,18 @@ export function smartHttp(pool, authenticate) {
 
     cgi.stdout.on('data', async chunk => {
       if (headersDone) {
-        res.write(chunk);
+        if (!res.write(chunk)) {
+          cgi.stdout.pause();
+          res.once('drain', () => cgi.stdout.resume());
+        }
         return;
       }
       headerBuf = Buffer.concat([headerBuf, chunk]);
       const sep = headerBuf.indexOf('\r\n\r\n');
-      if (sep === -1) return;
+      if (sep === -1) {
+        if (headerBuf.length > 16384) cgi.kill('SIGTERM');
+        return;
+      }
       const headerText = headerBuf.slice(0, sep).toString('utf8');
       const body = headerBuf.slice(sep + 4);
       for (const line of headerText.split('\r\n')) {

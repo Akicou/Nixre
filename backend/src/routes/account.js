@@ -11,6 +11,22 @@ import { assertPublicUrl } from '../lib/netGuard.js';
 import { aiNetworkPolicy } from '../lib/aiNetwork.js';
 import { listEmails, claimEmail, normalizeEmail } from '../lib/userEmails.js';
 
+const SSH_KEY_TYPES = new Set([
+  'ssh-ed25519', 'ssh-rsa', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521',
+  'sk-ssh-ed25519@openssh.com', 'sk-ecdsa-sha2-nistp256@openssh.com',
+]);
+
+// Strictly single-line `<type> <base64>`. Newlines/control characters would let
+// an uploaded "key" smuggle extra, unrestricted authorized_keys entries.
+export function normalizeSshKey(content) {
+  const raw = String(content ?? '');
+  if (/[\x00-\x08\x0a-\x1f\x7f]/.test(raw.trim())) return null;
+  const parts = raw.trim().split(/[ \t]+/);
+  if (parts.length < 2 || !SSH_KEY_TYPES.has(parts[0])) return null;
+  if (!/^[A-Za-z0-9+/]+=*$/.test(parts[1]) || parts[1].length > 16384) return null;
+  return `${parts[0]} ${parts[1]}`;
+}
+
 function fingerprintKey(content) {
   // ssh key line: "<type> <base64> [comment]"
   const parts = String(content).trim().split(/\s+/);
@@ -44,7 +60,11 @@ export function accountRoutes(pool, authenticate) {
 
   api.post('/user/publickeys', auth, async (req, res) => {
     const identifier = String(req.body?.identifier || '').trim();
-    const content = String(req.body?.content || '').trim();
+    const content = normalizeSshKey(req.body?.content);
+    if (!content) {
+      res.status(400).json({ message: 'Invalid SSH public key' });
+      return;
+    }
     if (!/^[a-z0-9][a-z0-9-_.]{0,63}$/i.test(identifier)) {
       res.status(400).json({ message: 'Invalid identifier' });
       return;

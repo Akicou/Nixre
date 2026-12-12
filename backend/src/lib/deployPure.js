@@ -53,7 +53,8 @@ function splitHost(hostHeader) {
   return String(hostHeader || '')
     .trim()
     .toLowerCase()
-    .replace(/:\d+$/, '');
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '');
 }
 
 // Host-based virtual routing for the central deploy proxy. Exact custom

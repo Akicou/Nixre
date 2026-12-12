@@ -7,6 +7,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { repoDir } from '../git/repo.js';
 import { spawnedContainerNetwork } from './dockerNetwork.js';
+import { assertPublicUrl } from './netGuard.js';
 
 const DOCKER_SOCKET = process.env.DOCKER_HOST?.replace(/^unix:\/\//, '') || '/var/run/docker.sock';
 
@@ -180,15 +181,44 @@ export function probeHttp() {
  * which is all this is asking.
  */
 export function probePublicHttp() {
-  return ({ hostname, path, timeoutMs, signal } = {}) =>
-    new Promise((resolve, reject) => {
+  return async ({ hostname, path, timeoutMs = 5000, signal } = {}) => {
+    const cleanHost = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
+    if (!cleanHost) throw new Error('public probe requires a hostname');
+    const cleanPath = typeof path === 'string' && path.startsWith('/') ? path : '/';
+    const check = await assertPublicUrl(`https://${cleanHost}${cleanPath}`, {
+      allowHttp: false,
+      signal,
+    });
+    if (!check.ok) throw check.error;
+    const expectedHost = check.url.hostname.replace(/^\[|\]$/g, '');
+    return new Promise((resolve, reject) => {
       const req = https.get(
         {
-          host: hostname,
-          path: path || '/',
-          timeout: timeoutMs || 5000,
+          host: expectedHost,
+          servername: expectedHost,
+          path: cleanPath,
+          timeout: timeoutMs,
           signal,
-          headers: { 'user-agent': 'nixre-uptime/1' },
+          headers: {
+            host: expectedHost,
+            'user-agent': 'nixre-uptime/1',
+          },
+          lookup(host, options, callback) {
+            const cb = typeof options === 'function' ? options : callback;
+            const opts = typeof options === 'function' ? {} : (options || {});
+            if (String(host).replace(/^\[|\]$/g, '') !== expectedHost) {
+              cb(new Error('Unexpected transport hostname'));
+              return;
+            }
+            const family = Number(opts.family || 0);
+            const matched = check.addresses.filter(a => !family || a.family === family);
+            if (!matched.length) {
+              cb(Object.assign(new Error('No matching address family'), { code: 'ENOTFOUND' }));
+              return;
+            }
+            if (opts.all) cb(null, matched);
+            else cb(null, matched[0].address, matched[0].family);
+          },
         },
         res => {
           res.resume();
@@ -203,6 +233,7 @@ export function probePublicHttp() {
       });
       req.on('error', reject);
     });
+  };
 }
 
 /**

@@ -63,12 +63,29 @@ async function resolveTxtEverywhere(name) {
   return out;
 }
 
+export const CHALLENGE_TTL_MS = Number(process.env.NIXRE_DOMAIN_CHALLENGE_TTL_MS || 7 * 24 * 3600_000);
+
+export function isChallengeExpired(createdMs, nowMs = Date.now()) {
+  const created = Number(createdMs);
+  if (!Number.isFinite(created) || created <= 0) return false;
+  const ttl = Number(process.env.NIXRE_DOMAIN_CHALLENGE_TTL_MS || CHALLENGE_TTL_MS);
+  if (!Number.isFinite(ttl) || ttl <= 0) return false;
+  return nowMs - created > ttl;
+}
+
 /**
  * Check the challenge record for a domain.
- * @returns {Promise<{ ok: boolean, detail?: string }>}
+ * @returns {Promise<{ ok: boolean, expired?: boolean, detail?: string }>}
  */
-export async function checkDomainChallenge(domain, token) {
+export async function checkDomainChallenge(domain, token, { createdMs, nowMs } = {}) {
   if (!token || typeof token !== 'string') return { ok: false, detail: 'No TXT challenge has been issued' };
+  if (createdMs != null && isChallengeExpired(createdMs, nowMs)) {
+    return {
+      ok: false,
+      expired: true,
+      detail: 'Domain verification challenge has expired — remove and re-add the domain to issue a fresh token',
+    };
+  }
   const name = verifyRecordName(domain);
   let records = [];
   try {
@@ -103,6 +120,17 @@ export function reservedDomainSet(extra = []) {
       .map(s => s.trim().toLowerCase().replace(/\.$/, ''))
       .filter(Boolean),
   );
+  for (const rawUrl of [process.env.NIXRE_PUBLIC_URL, process.env.PUBLIC_URL]) {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+      if (host) reserved.add(host);
+    } catch {
+      /* ignore malformed public URL */
+    }
+  }
   for (const name of extra) {
     const clean = String(name || '').trim().toLowerCase().replace(/\.$/, '');
     if (clean) reserved.add(clean);
