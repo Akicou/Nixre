@@ -107,8 +107,9 @@ try {
   pass('large conversation bodies on both API aliases; ordinary 413 and unauthenticated large-body 401');
 
   // --- Actions: a real push runs real job containers ------------------------
-  // The core image is already in this daemon, so it doubles as the job image
-  // (alpine: sh without bash, git present) and nothing has to be pulled.
+  // The sandbox image is already built in this daemon (SANDBOX_IMAGE), so
+  // `runs-on: nixre-sandbox` runs locally without pulling from an external
+  // registry while keeping internal/core images (`nixre-*`) blocked.
   const ci = '/api/v1/repos/owner/ci/+';
   assert.equal((await request('/api/v1/repos', { token: tokens.owner,
     body: { parent_ref: 'owner', uid: 'ci', is_public: true, readme: true } })).status, 201);
@@ -120,7 +121,7 @@ try {
     'on: push',
     'jobs:',
     '  build:',
-    '    runs-on: nixre-upgrade-core:test',
+    '    runs-on: nixre-sandbox',
     '    outputs:',
     '      word: ${{ steps.w.outputs.word }}',
     '    steps:',
@@ -130,7 +131,7 @@ try {
     `      - run: exit ${exitCode}`,
     '  check:',
     '    needs: build',
-    '    runs-on: nixre-upgrade-core:test',
+    '    runs-on: nixre-sandbox',
     '    steps:',
     '      - run: test "${{ needs.build.outputs.word }}" = nixre',
   ].join('\n');
