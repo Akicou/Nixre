@@ -115,17 +115,17 @@ export const DeploymentsOverview: React.FC = () => {
 
 const MiniStrip: React.FC<{ buckets: { state: string }[]; pct: number | null }> = ({ buckets, pct }) => (
   <div className="flex-1 min-w-0 flex items-center gap-3">
-    <div className="flex gap-[1px] items-stretch h-3.5 flex-1">
+    <div className="flex gap-[1px] items-stretch h-3.5 flex-1 min-w-0">
       {(buckets.length ? buckets : Array.from({ length: 48 }, () => ({ state: 'empty' }))).map((b, i) => (
         <div
           key={i}
-          className={`flex-1 rounded-[1px] min-w-[2px] ${
+          className={`flex-1 rounded-[1px] min-w-0 ${
             b.state === 'up' ? 'bg-emerald-500/70' : b.state === 'down' ? 'bg-red-500' : 'bg-surface-subtle'
           }`}
         />
       ))}
     </div>
-    <span className="font-mono text-[10px] text-txt-tertiary w-10 text-right">
+    <span className="font-mono text-[10px] text-txt-tertiary w-10 shrink-0 text-right">
       {pct != null ? `${pct.toFixed(0)}%` : '—'}
     </span>
   </div>
