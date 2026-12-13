@@ -86,9 +86,12 @@ export function pullRequestRoutes(pool, authenticate) {
     const state = ['open', 'merged', 'closed'].includes(String(req.query.state))
       ? String(req.query.state)
       : 'open';
+    const page = Math.max(1, Math.min(10_000, Math.trunc(Number(req.query.page)) || 1));
+    const limit = Math.max(1, Math.min(100, Math.trunc(Number(req.query.limit)) || 50));
+    const offset = (page - 1) * limit;
     const { rows } = await pool.query(
-      'SELECT * FROM pull_requests WHERE repo_id = $1 AND state = $2 ORDER BY created DESC',
-      [repo.id, state],
+      'SELECT * FROM pull_requests WHERE repo_id = $1 AND state = $2 ORDER BY created DESC LIMIT $3 OFFSET $4',
+      [repo.id, state, limit, offset],
     );
     const prs = await Promise.all(rows.map(r => rowToPr(pool, r, { showEmail: Boolean(req.auth?.user) })));
     res.json(prs);
@@ -302,23 +305,26 @@ export function pullRequestRoutes(pool, authenticate) {
     }
     // Branch protection: with "require passing checks" on, every commit
     // status on the PR head must be green (and at least one must exist).
+    // Fail closed if the head SHA cannot be resolved.
     if (repo.require_checks) {
       let headSha = null;
       try {
         ({ sha: headSha } = await resolveRef(repo.space_uid, repo.uid, `refs/heads/${pr.source_branch}`));
       } catch {
-        /* source branch gone: the merge below fails with its own message */
+        res.status(409).json({
+          message: `Could not verify required checks for '${pr.source_branch}'`,
+          code: 'checks_required',
+        });
+        return;
       }
-      if (headSha) {
-        const { rows: statuses } = await pool.query(
-          'SELECT context, state FROM commit_statuses WHERE repo_id = $1 AND sha = $2',
-          [repo.id, headSha],
-        );
-        const reason = mergeBlockReason(statuses);
-        if (reason) {
-          res.status(409).json({ message: reason, code: 'checks_required' });
-          return;
-        }
+      const { rows: statuses } = await pool.query(
+        'SELECT context, state FROM commit_statuses WHERE repo_id = $1 AND sha = $2',
+        [repo.id, headSha],
+      );
+      const reason = mergeBlockReason(statuses);
+      if (reason) {
+        res.status(409).json({ message: reason, code: 'checks_required' });
+        return;
       }
     }
     const method = ['merge', 'squash'].includes(String(req.body?.method))
@@ -348,9 +354,13 @@ export function pullRequestRoutes(pool, authenticate) {
     const ts = now();
     const { rows: updated } = await pool.query(
       `UPDATE pull_requests SET state = 'merged', merged = $2, merged_by_uid = $3, updated = $2
-       WHERE id = $1 RETURNING *`,
+       WHERE id = $1 AND state = 'open' RETURNING *`,
       [pr.id, ts, req.auth.user.uid],
     );
+    if (updated.length === 0) {
+      res.status(409).json({ message: 'Pull request was already merged or closed' });
+      return;
+    }
     await pool.query('UPDATE repos SET updated = $2 WHERE id = $1', [repo.id, ts]);
     const merged = await rowToPr(pool, updated[0]);
     // pull_request webhook event

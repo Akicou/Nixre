@@ -405,7 +405,12 @@ export function deploymentRoutes(pool, authenticate) {
     for (const key of Object.keys(body)) {
       if (!SERVICE_PATCHABLE.has(key)) continue;
       let value = body[key];
-      if (key === 'root_dir') value = normalizeRootDir(value);
+      if (key === 'root_dir') {
+        try { value = normalizeRootDir(value); } catch {
+          res.status(400).json({ message: 'root_dir may not traverse upwards' });
+          return;
+        }
+      }
       // Renames must stay slug-safe DNS labels, exactly like creation does.
       if (key === 'name') value = sanitizeServiceName(value);
       if (key === 'container_port') {
@@ -415,10 +420,39 @@ export function deploymentRoutes(pool, authenticate) {
           return;
         }
       }
-      if (key === 'memory_bytes') value = Math.max(32 * 1024 * 1024, Number(value));
-      if (key === 'cpu_nano_cpus') value = Math.max(1e8, Number(value));
+      if (key === 'memory_bytes') {
+        const maxMem = (Number(process.env.DEPLOY_MAX_MEMORY_MB) || 4096) * 1024 * 1024;
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0) {
+          res.status(400).json({ message: 'memory_bytes must be a positive number' });
+          return;
+        }
+        value = Math.min(maxMem, Math.max(32 * 1024 * 1024, Math.trunc(n)));
+      }
+      if (key === 'cpu_nano_cpus') {
+        const maxCpu = (Number(process.env.DEPLOY_MAX_CPU_CORES) || 4) * 1e9;
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0) {
+          res.status(400).json({ message: 'cpu_nano_cpus must be a positive number' });
+          return;
+        }
+        value = Math.min(maxCpu, Math.max(1e8, Math.trunc(n)));
+      }
+      if (['success_retention_hours', 'failure_retention_hours'].includes(key)) {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 1 || n > 8760) {
+          res.status(400).json({ message: `${key} must be an integer between 1 and 8760` });
+          return;
+        }
+        value = n;
+      }
       if (['preserve_status_min'].includes(key)) {
-        value = Math.min(600, Math.max(100, Number(value)));
+        const n = Number(value);
+        if (!Number.isInteger(n)) {
+          res.status(400).json({ message: 'preserve_status_min must be an integer' });
+          return;
+        }
+        value = Math.min(600, Math.max(100, n));
       }
       if (key === 'runtime_options') {
         // Full replace when an object is provided; explicit null restores the
@@ -1391,10 +1425,10 @@ export function deploymentRoutes(pool, authenticate) {
       ctx.service.id,
     ]);
     await proxyInvalidate();
-    // Clean up the Cloudflare record we created. Best effort — the row is
-    // already gone, so a failed delete only surfaces as a warning field.
+    // Only instance admins may delete operator Cloudflare DNS records, and
+    // adopted pre-existing records (cf_created_by_nixre === false) are never deleted.
     let dns = { removed: false };
-    if (row.cf_zone_id && row.cf_record_id) {
+    if (req.auth.user.admin && row.cf_zone_id && row.cf_record_id && row.cf_created_by_nixre !== false) {
       try {
         await deleteDnsRecord(row.cf_zone_id, row.cf_record_id);
         dns = { removed: true };

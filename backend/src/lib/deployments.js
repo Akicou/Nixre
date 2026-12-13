@@ -56,10 +56,10 @@ export function createDeploymentEngine({
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   function isBusy(serviceId) {
-    return activeRuns.has(serviceId);
+    return activeRuns.has(String(serviceId));
   }
   async function waitIdle(serviceId) {
-    while (activeRuns.has(serviceId)) await sleep(2);
+    while (activeRuns.has(String(serviceId))) await sleep(2);
   }
   async function waitAllIdle() {
     while (activeRuns.size > 0) await sleep(2);
@@ -113,33 +113,42 @@ export function createDeploymentEngine({
     serviceId,
     { ref, trigger = 'manual', _reuseImage } = {},
   ) {
-    if (activeRuns.has(serviceId)) {
+    const runKey = String(serviceId);
+    if (activeRuns.has(runKey)) {
       throw Object.assign(new Error('A deployment is already running for this service'), {
         status: 409,
       });
     }
-    const service = await getService(serviceId);
-    if (!service) throw Object.assign(new Error('No such service'), { status: 404 });
-    if (service.desired_state === 'stopped' && trigger !== 'manual') {
-      return { deploymentId: null, skipped: 'desired_state stopped' };
-    }
-
     const controller = new AbortController();
     const entry = { deploymentId: 0, controller, cancelled: false, reuseImage: _reuseImage };
-    activeRuns.set(serviceId, entry);
+    activeRuns.set(runKey, entry);
 
-    const dep = (
-      await pool.query(
-        `INSERT INTO ${DEP_TABLE}
-           (service_id, ref, trigger_kind, status, started)
-         VALUES ($1, $2, $3, 'queued', $4) RETURNING *`,
-        [serviceId, String(ref || service.branch || ''), trigger, now()],
-      )
-    ).rows[0];
-    entry.deploymentId = dep.id;
+    let service;
+    let dep;
+    try {
+      service = await getService(serviceId);
+      if (!service) throw Object.assign(new Error('No such service'), { status: 404 });
+      if (service.desired_state === 'stopped' && trigger !== 'manual') {
+        activeRuns.delete(runKey);
+        return { deploymentId: null, skipped: 'desired_state stopped' };
+      }
 
-    await updateServices(serviceId, { status: { v: 'deploying' }, updated: { v: now() } });
-    bus.publishStatus(serviceId, 'queued', { deploymentId: dep.id, trigger });
+      dep = (
+        await pool.query(
+          `INSERT INTO ${DEP_TABLE}
+             (service_id, ref, trigger_kind, status, started)
+           VALUES ($1, $2, $3, 'queued', $4) RETURNING *`,
+          [serviceId, String(ref || service.branch || ''), trigger, now()],
+        )
+      ).rows[0];
+      entry.deploymentId = dep.id;
+
+      await updateServices(serviceId, { status: { v: 'deploying' }, updated: { v: now() } });
+      bus.publishStatus(serviceId, 'queued', { deploymentId: dep.id, trigger });
+    } catch (err) {
+      activeRuns.delete(runKey);
+      throw err;
+    }
 
     void runPipeline(service, dep, entry).catch(err => {
       console.error(`deploy svc#${serviceId} crashed unexpectedly:`, err.message);
@@ -148,9 +157,12 @@ export function createDeploymentEngine({
     return { deploymentId: dep.id, deployment: dep };
   }
 
-  async function cancelDeployment(serviceId) {
-    const entry = activeRuns.get(serviceId);
+  async function cancelDeployment(serviceId, expectedDeploymentId = null) {
+    const entry = activeRuns.get(String(serviceId));
     if (!entry) return false;
+    if (expectedDeploymentId != null && String(entry.deploymentId) !== String(expectedDeploymentId)) {
+      return false;
+    }
     entry.cancelled = true;
     entry.controller.abort();
     return true;
@@ -160,15 +172,15 @@ export function createDeploymentEngine({
   async function rollback(serviceId, sourceDeploymentId) {
     const service = await getService(serviceId);
     if (!service) throw Object.assign(new Error('No such service'), { status: 404 });
-    if (sourceDeploymentId === service.current_deployment_id) {
+    if (String(sourceDeploymentId) === String(service.current_deployment_id)) {
       throw Object.assign(new Error('That deployment is already being served'), { status: 400 });
     }
-    if (activeRuns.has(serviceId)) {
+    if (activeRuns.has(String(serviceId))) {
       throw Object.assign(new Error('A deployment is already running'), { status: 409 });
     }
     const src = (await pool.query(`SELECT * FROM ${DEP_TABLE} WHERE id = $1`, [sourceDeploymentId]))
       .rows[0];
-    if (!src || src.service_id !== serviceId) {
+    if (!src || String(src.service_id) !== String(serviceId)) {
       throw Object.assign(new Error('No such deployment'), { status: 404 });
     }
     if (!src.image_tag) {
@@ -192,7 +204,7 @@ export function createDeploymentEngine({
     let dep = null;
     if (deploymentId != null) {
       dep = (await pool.query(`SELECT * FROM ${DEP_TABLE} WHERE id = $1`, [deploymentId])).rows[0];
-      if (!dep || dep.service_id !== serviceId) {
+      if (!dep || String(dep.service_id) !== String(serviceId)) {
         throw Object.assign(new Error('No such deployment'), { status: 404 });
       }
     } else if (service.current_deployment_id) {
@@ -209,13 +221,19 @@ export function createDeploymentEngine({
   async function deleteDeployment(serviceId, deploymentId) {
     const service = await getService(serviceId);
     if (!service) throw Object.assign(new Error('No such service'), { status: 404 });
-    if (service.current_deployment_id === deploymentId) {
+    if (String(service.current_deployment_id) === String(deploymentId)) {
       throw Object.assign(
         new Error(
           'This deployment is serving traffic — deploy something newer or stop the service before deleting it',
         ),
         { status: 400 },
       );
+    }
+    const active = activeRuns.get(String(serviceId));
+    if (active && String(active.deploymentId) === String(deploymentId)) {
+      throw Object.assign(new Error('Cannot delete a deployment that is currently running'), {
+        status: 409,
+      });
     }
     await removeContainerIfExists(serviceId, containerName(serviceId, deploymentId));
     try {
@@ -230,6 +248,7 @@ export function createDeploymentEngine({
   async function stopService(serviceId) {
     const service = await getService(serviceId);
     if (!service) throw Object.assign(new Error('No such service'), { status: 404 });
+    await cancelDeployment(serviceId);
     await updateServices(serviceId, {
       desired_state: { v: 'stopped' },
       status: { v: 'stopped' },
@@ -249,7 +268,7 @@ export function createDeploymentEngine({
       updated: { v: now() },
     });
     targetCache.delete(serviceId);
-    await sweepService(service);
+    await sweepService({ ...service, desired_state: 'running' });
     return { started: Boolean(service.current_deployment_id) };
   }
 
@@ -357,7 +376,7 @@ export function createDeploymentEngine({
     } catch (err) {
       await settleFailure(service, dep, entry, err);
     } finally {
-      if (activeRuns.get(service.id) === entry) activeRuns.delete(service.id);
+      if (activeRuns.get(String(service.id)) === entry) activeRuns.delete(String(service.id));
     }
   }
 
@@ -474,9 +493,24 @@ export function createDeploymentEngine({
     });
 
     let logText = '';
-    const res = await Promise.race([aborted, docker.buildImage(tarStream, { t: imageTag })]);
+    const buildOpts = {
+      t: imageTag,
+      ...(service.dockerfile_path ? { dockerfile: service.dockerfile_path } : {}),
+    };
+    const res = await Promise.race([aborted, docker.buildImage(tarStream, buildOpts)]);
 
     await new Promise((resolve, reject) => {
+      const onAbort = () => {
+        try { res.destroy?.(); } catch { /* ignore */ }
+        try { tarStream.destroy?.(); } catch { /* ignore */ }
+        reject(new Cancelled());
+      };
+      if (entry.controller.signal.aborted) {
+        onAbort();
+        return;
+      }
+      entry.controller.signal.addEventListener('abort', onAbort, { once: true });
+      const cleanup = () => entry.controller.signal.removeEventListener('abort', onAbort);
       let buf = '';
       res.on('data', chunk => {
         buf += chunk.toString('utf8');
@@ -498,13 +532,14 @@ export function createDeploymentEngine({
             bus.publishLog(service.id, 'build', String(text).trimEnd().slice(0, 300));
           }
           if (evt.error) {
+            cleanup();
             reject(new Error(evt.error));
             return;
           }
         }
       });
-      res.on('end', resolve);
-      res.on('error', reject);
+      res.on('end', () => { cleanup(); resolve(); });
+      res.on('error', err => { cleanup(); reject(err); });
     }).catch(err => {
       if (err instanceof Cancelled || entry.controller.signal.aborted) throw new Cancelled();
       throw err;
@@ -549,6 +584,7 @@ export function createDeploymentEngine({
     const legacySecurity = Number(service.security_policy_version ?? 1) < 2;
     const hostConfig = {
       Memory: Number(service.memory_bytes),
+      MemorySwap: Number(service.memory_bytes),
       NanoCpus: Number(service.cpu_nano_cpus),
       RestartPolicy: { Name: 'unless-stopped' },
       Init: true,
@@ -692,7 +728,7 @@ export function createDeploymentEngine({
     }
     ours.sort((a, b) => b.dep - a.dep);
     for (const item of ours.slice(keepImages)) {
-      if (item.dep === currentDeploymentId) continue;
+      if (String(item.dep) === String(currentDeploymentId)) continue;
       try {
         await docker.getImage(item.tag).remove({ force: true });
       } catch {
@@ -707,12 +743,12 @@ export function createDeploymentEngine({
     const ts = clockNow ?? now();
 
     // 1) Runs that were mid-flight when a previous core process died.
-    const ownedIds = new Set([...activeRuns.values()].map(e => e.deploymentId));
+    const ownedIds = new Set([...activeRuns.values()].map(e => String(e.deploymentId)));
     const { rows: stuck } = await pool.query(
       `SELECT * FROM ${DEP_TABLE} WHERE status IN ('queued','building','releasing')`,
     );
     for (const row of stuck) {
-      if (ownedIds.has(row.id)) continue;
+      if (ownedIds.has(String(row.id))) continue;
       await pool.query(
         `UPDATE ${DEP_TABLE} SET status = $1, error = $2, finished = $3, duration_ms = $4 WHERE id = $5`,
         ['failed', 'Interrupted by restart', ts, Math.max(0, ts - row.started), row.id],
@@ -728,7 +764,7 @@ export function createDeploymentEngine({
 
     const { rows: services } = await pool.query(`SELECT * FROM ${SERVICE_TABLE}`);
     for (const service of services) {
-      if (activeRuns.has(service.id)) continue;
+      if (activeRuns.has(String(service.id))) continue;
       if (docker) await sweepService(service, { docker, ts });
 
       // Preserve-failures retention: successes age out fast, >= threshold slow.
@@ -900,7 +936,7 @@ export function createDeploymentEngine({
       if (!svc.auto_deploy) continue;
       if (svc.branch !== branch) continue;
       if (svc.desired_state !== 'running') continue;
-      if (activeRuns.has(svc.id)) continue;
+      if (activeRuns.has(String(svc.id))) continue;
       try {
         await startDeployment(svc.id, { ref: after || branch, trigger: 'push' });
         kicked++;
@@ -1001,7 +1037,7 @@ export function createDeploymentEngine({
     const prober = drivers.probePublicHttp?.();
     if (!prober) return null;
     const { rows } = await pool.query(
-      `SELECT domain FROM deploy_domains WHERE service_id = $1 ORDER BY id ASC LIMIT 1`,
+      `SELECT domain FROM deploy_domains WHERE service_id = $1 AND verified = TRUE ORDER BY id ASC LIMIT 1`,
       [service.id],
     );
     const domain = rows?.[0]?.domain;
