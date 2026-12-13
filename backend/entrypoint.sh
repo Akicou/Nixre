@@ -28,18 +28,12 @@ if [ -S /var/run/docker.sock ]; then
       exit 1
       ;;
   esac
-  # Preserve group 1000 (for /data/update-control) alongside the Docker socket
-  # GID ($DG). Passing a username to su-exec runs initgroups(), keeping both
-  # primary GID 1000 and the supplemental Docker socket group on Alpine/BusyBox.
+  # Keep primary GID as $DG (matching Docker socket GID and upgrade probes)
+  # while retaining supplemental group 1000 (for /data/update-control): passing
+  # username `node:$DG` makes su-exec call initgroups("node", $DG).
   if [ "$DG" != "1000" ] && id -u node >/dev/null 2>&1; then
-    GNAME="$(awk -F: -v g="$DG" '$3 == g { print $1; exit }' /etc/group || true)"
-    if [ -z "$GNAME" ]; then
-      GNAME="dockersock"
-      addgroup -g "$DG" "$GNAME" 2>/dev/null || true
-    fi
-    if [ -n "$GNAME" ] && addgroup node "$GNAME" 2>/dev/null; then
-      exec su-exec node "$@"
-    fi
+    addgroup node node 2>/dev/null || true
+    exec su-exec "node:$DG" "$@"
   fi
   RUN_AS="1000:$DG"
 fi
