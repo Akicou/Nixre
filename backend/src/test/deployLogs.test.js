@@ -74,6 +74,7 @@ async function fixture(t, { member = true } = {}) {
           rows: [...env].map(([key]) => ({ key, updated: 5, value_enc: `enc(${env.get(key)})` })),
         };
       }
+      if (sql.includes('FROM spaces')) return { rows: [{ is_public: true }] };
       throw new Error(`Unhandled test query: ${sql}`);
     },
   };

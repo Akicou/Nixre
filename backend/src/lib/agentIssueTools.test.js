@@ -69,6 +69,7 @@ function fakePool() {
       Object.assign(row, { state: p[1], updated: p[2], closed: p[3] });
       return { rows: [row] };
     }
+    if (s.startsWith('SELECT is_public FROM spaces')) return { rows: [{ is_public: true }] };
     throw new Error(`fake pool: unhandled SQL ${s}`);
   }
   return { db, query, connect: async () => ({ query, release() {} }) };
