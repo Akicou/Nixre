@@ -36,8 +36,9 @@ export async function createUpdater({ root, stateDir = path.join(root, 'data/upd
   let saving = Promise.resolve();
   const save = () => {
     const snapshot = structuredClone({ jobs });
-    saving = saving.then(() => atomicJSON(stateFile, snapshot));
-    return saving;
+    const next = saving.catch(() => {}).then(() => atomicJSON(stateFile, snapshot));
+    saving = next;
+    return next;
   };
   if (jobs.some(job => job.status === 'recovery_required' && (job.quiesced || ['uncertain', 'committed'].includes(job.database)))) {
     // Re-establish the write pause even after power loss removed an unflushed
@@ -77,6 +78,7 @@ export async function createUpdater({ root, stateDir = path.join(root, 'data/upd
       shuttingDown = true;
       json(res, 200, { ok: true });
       control.close(); status.close();
+      control.closeIdleConnections?.(); status.closeIdleConnections?.();
       return;
     }
     if (req.method === 'GET' && req.url === '/state') return json(res, 200, { enabled: true, ...view(jobs.at(-1)),
@@ -103,9 +105,14 @@ export async function createUpdater({ root, stateDir = path.join(root, 'data/upd
       }
       const job = { id: input.requestId, operation: req.url, actor: input.actor, startedAt: now(),
         status: plan ? 'running' : 'checking', steps: [], ...(plan ? { plan } : {}) };
-      jobs.push(job);
-      jobs = jobs.slice(-20);
-      await save();
+      const prevJobs = jobs;
+      jobs = [...jobs, job].slice(-20);
+      try {
+        await save();
+      } catch (saveErr) {
+        jobs = prevJobs;
+        throw saveErr;
+      }
       const driver = driverFactory ? driverFactory(job) : new HostDriver({ root, stateDir,
         logFile: path.join(stateDir, `${job.id}.log`),
         repository: process.env.NIXRE_UPDATE_REPOSITORY || 'Akicou/Nixre',

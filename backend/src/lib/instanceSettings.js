@@ -11,7 +11,8 @@
 
 import { pool } from '../db/pool.js';
 
-let registrationClosed = false;
+let registrationClosed = true;
+let disabledPlugins = [];
 let loaded = false;
 
 /**
@@ -28,20 +29,37 @@ let loaded = false;
 function envDefaultClosed() {
   const raw = String(process.env.NIXRE_REGISTRATION_CLOSED || '').trim().toLowerCase();
   if (raw === '') return true;
-  return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'on';
+  // Fail closed on typos: only explicit falsey values open registration.
+  return !['false', '0', 'no', 'off'].includes(raw);
 }
 
 export async function loadInstanceSettings() {
   try {
     const { rows } = await pool.query(
-      "SELECT value FROM instance_settings WHERE key = 'registration_closed'",
+      "SELECT key, value FROM instance_settings WHERE key IN ('registration_closed', 'disabled_plugins')",
     );
-    registrationClosed = rows.length > 0 ? rows[0].value === 'true' : envDefaultClosed();
-  } catch {
-    registrationClosed = envDefaultClosed(); // table not migrated yet
+    const byKey = Object.fromEntries(rows.map(r => [r.key, r.value]));
+    registrationClosed = byKey.registration_closed !== undefined
+      ? byKey.registration_closed === 'true'
+      : envDefaultClosed();
+    if (byKey.disabled_plugins) {
+      try {
+        const parsed = JSON.parse(byKey.disabled_plugins);
+        disabledPlugins = Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string') : [];
+      } catch {
+        disabledPlugins = [];
+      }
+    }
+  } catch (err) {
+    // Fall back to envDefaultClosed() (which itself fails closed unless
+    // NIXRE_REGISTRATION_CLOSED is explicitly false/0/no/off).
+    if (err?.code && err.code !== '42P01') {
+      console.error('[settings] failed to load instance_settings:', err?.message || err);
+    }
+    registrationClosed = envDefaultClosed();
   }
   loaded = true;
-  return { registrationClosed };
+  return { registrationClosed, disabledPlugins };
 }
 
 export function isRegistrationClosed() {
@@ -49,12 +67,31 @@ export function isRegistrationClosed() {
 }
 
 export async function setRegistrationClosed(closed) {
-  registrationClosed = Boolean(closed);
+  const next = Boolean(closed);
   await pool.query(
     `INSERT INTO instance_settings (key, value, updated_at)
      VALUES ('registration_closed', $1, $2)
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
-    [registrationClosed ? 'true' : 'false', Date.now()],
+    [next ? 'true' : 'false', Date.now()],
   );
+  registrationClosed = next;
+  loaded = true;
   return registrationClosed;
+}
+
+export function getDisabledPlugins() {
+  return [...disabledPlugins];
+}
+
+export async function setDisabledPlugins(list) {
+  const clean = [...new Set((Array.isArray(list) ? list : []).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()))];
+  await pool.query(
+    `INSERT INTO instance_settings (key, value, updated_at)
+     VALUES ('disabled_plugins', $1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+    [JSON.stringify(clean), Date.now()],
+  );
+  disabledPlugins = clean;
+  loaded = true;
+  return [...disabledPlugins];
 }

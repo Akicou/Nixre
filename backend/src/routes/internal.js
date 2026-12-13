@@ -3,6 +3,7 @@
 
 import express from 'express';
 import { timingSafeEqual } from '../lib/auth.js';
+import { normalizeSshKey } from './account.js';
 
 export function internalRoutes(pool, authenticate) {
   const api = express.Router();

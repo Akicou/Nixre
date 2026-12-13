@@ -51,6 +51,7 @@ services:
     build: ./backend
     image: ${NIXRE_CORE_IMAGE:-nixre-core:latest}
     container_name: nixre-core
+    init: true
     restart: always
     environment:
       PGHOST: nixre-db
@@ -155,7 +156,7 @@ services:
       # :z so Fedora/SELinux allows the container to write the bind mount.
       - ./data/repos:/data/repos:z
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./data/update-control:/data/update-control:ro
+      - ./data/update-control:/data/update-control:ro,z
     ports:
       - "127.0.0.1:3001:3002"
       # App deployments arrive here from your edge (host Caddy block or
@@ -197,10 +198,10 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - ./ui/dist:/usr/share/caddy
-      - ./Caddyfile:/etc/caddy/Caddyfile
-      - ./data/update-status:/nixre-update-status:ro
-      - ./data/update-web:/nixre-update-web:ro
+      - ./ui/dist:/usr/share/caddy:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/update-status:/nixre-update-status:ro,z
+      - ./data/update-web:/nixre-update-web:ro,z
     networks:
       - default
     depends_on:

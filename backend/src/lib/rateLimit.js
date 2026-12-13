@@ -35,6 +35,10 @@ export function createRateLimiter({ windowMs, max, name = 'requests' }) {
       const key = `${rawKey}:${Math.floor(now / windowMs)}`;
       const bucket = buckets.get(key) || { count: 0, resetAt: (Math.floor(now / windowMs) + 1) * windowMs };
       bucket.count += 1;
+      if (!buckets.has(key) && buckets.size >= 20_000) {
+        const oldest = buckets.keys().next().value;
+        if (oldest !== undefined) buckets.delete(oldest);
+      }
       buckets.set(key, bucket);
 
       const remaining = Math.max(0, max - bucket.count);
