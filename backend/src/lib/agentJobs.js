@@ -455,7 +455,11 @@ async function runTurn(pool, job, { prompt, images, existingUser, jobKind }) {
       : null;
 
   const preset = (await control.read()).settings.preset;
-  if (tools && preset === 'read_only') tools = tools.filter(t => !['write_file', 'run_command', 'verify_project', 'browser_check', ...ISSUE_WRITE_TOOLS].includes(t.name));
+  if (tools && preset === 'read_only') {
+    tools = tools.filter(t => ![
+      'write_file', 'run_command', 'verify_project', 'browser_check', 'update_project_memory', ...ISSUE_WRITE_TOOLS,
+    ].includes(t.name));
+  }
 
   const touch = () =>
     touchSandbox({
@@ -486,6 +490,7 @@ async function runTurn(pool, job, { prompt, images, existingUser, jobKind }) {
       model: job.model || providerRow.default_model,
       reasoningLevel: job.reasoningLevel || 'none',
       tools,
+      maxRounds: Number(process.env.AGENT_MAX_ROUNDS) || 250,
       signal: job.abort.signal,
     },
     ev => emitJob(pool, job, ev),

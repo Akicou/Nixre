@@ -75,7 +75,11 @@ export function smartHttp(pool, authenticate) {
       if (idx >= 0) {
         const token = decoded.slice(idx + 1);
         const { resolveBearer } = await import('../lib/auth.js');
-        const resolved = await resolveBearer(pool, token);
+        const resolved = await resolveBearer(
+          pool,
+          token,
+          isWrite ? { allowScope: `git_push:${space}/${repoUid}` } : {},
+        );
         if (resolved) {
           user = resolved.user;
           authKind = resolved.kind;

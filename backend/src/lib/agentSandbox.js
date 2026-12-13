@@ -175,14 +175,15 @@ async function ensureVolume(name) {
 // The sandbox pushes back into the hosted repo over core's git smart-HTTP
 // endpoint (the ro mount is fetch-only). Auth is a short-lived PAT minted for
 // the conversation's user, rewritten on every sync; it expires with the volume.
-async function mintSandboxToken(key, uid) {
+async function mintSandboxToken(key, uid, scope = null) {
   const id = `agent-sbx-${hashId(key)}`;
   const token = `nxp_${id}_${newPatSecret()}`;
   const now = Date.now();
+  const ttlMs = (Number(process.env.SANDBOX_IDLE_MS) || 30 * 60 * 1000) + 15 * 60 * 1000;
   await pool.query('DELETE FROM tokens WHERE id = $1', [id]);
   await pool.query(
-    'INSERT INTO tokens (id, user_uid, secret_hash, issued_at, expires_at) VALUES ($1, $2, $3, $4, $5)',
-    [id, uid, sha256(token), now, now + VOLUME_TTL_MS + 24 * 60 * 60 * 1000],
+    'INSERT INTO tokens (id, user_uid, secret_hash, issued_at, expires_at, scope) VALUES ($1, $2, $3, $4, $5, $6)',
+    [id, uid, sha256(token), now, now + ttlMs, scope],
   );
   return token;
 }
@@ -211,7 +212,7 @@ fi
 `;
   if (ws.kind === 'nixre') {
     try {
-      const token = await mintSandboxToken(key, uid);
+      const token = await mintSandboxToken(key, uid, `git_push:${ws.space}/${ws.repo}`);
       // Credential helper serves the PAT only to core's endpoint; the push URL
       // and `git remote -v` stay clean (no token in .git/config or transcripts).
       const storeLine = gitCredentialStoreLine(CORE_GIT_URL, uid, token);

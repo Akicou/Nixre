@@ -65,10 +65,16 @@ export function decryptSecret(blob, { allowLegacy = true } = {}) {
     throw new Error('Invalid encrypted secret encoding');
   }
 
-  const keys = [secretKey(process.env.AI_SECRET)];
+  const curSalt = process.env.NIXRE_SECRET_SALT || 'nixre.instance.secret.v1';
+  const oldSalt = process.env.NIXRE_SECRET_SALT_LEGACY;
+  const keys = [secretKey(process.env.AI_SECRET, curSalt)];
+  if (allowLegacy && oldSalt && oldSalt !== curSalt && process.env.AI_SECRET) {
+    // Support salt-only rotation without requiring AI_SECRET_LEGACY.
+    keys.push(secretKey(process.env.AI_SECRET, oldSalt));
+  }
   if (allowLegacy && process.env.AI_SECRET_LEGACY) {
-    keys.push(secretKey(process.env.AI_SECRET_LEGACY,
-      process.env.NIXRE_SECRET_SALT_LEGACY || process.env.NIXRE_SECRET_SALT || 'nixre.instance.secret.v1'));
+    if (oldSalt) keys.push(secretKey(process.env.AI_SECRET_LEGACY, oldSalt));
+    keys.push(secretKey(process.env.AI_SECRET_LEGACY, curSalt));
   }
   if (!versioned && allowLegacy) {
     // Historical SHA256(AI_SECRET || INTERNAL_TOKEN || default). Never guess
@@ -95,6 +101,7 @@ export function decryptSecret(blob, { allowLegacy = true } = {}) {
 
 export function maskSecret(plain) {
   if (!plain) return null;
+  if (plain.length < 8) return '••••';
   return `…${plain.slice(-4)}`;
 }
 
@@ -148,7 +155,13 @@ function resolveProvider(provider, baseUrl) {
 // `http://host:8888/v1`), while canonical providers use the bare domain.
 // Normalize: append `/v1` only when the base doesn't already end with it.
 function apiRoot(base) {
-  return /\/v\d+$/.test(base) ? base : `${base}/v1`;
+  let u;
+  try { u = new URL(base); } catch { throw new Error('Invalid provider base URL'); }
+  if (u.search || u.hash || u.username || u.password || u.pathname.includes('..')) {
+    throw new Error('Provider base URL must not include query, fragment, credentials, or path traversal');
+  }
+  const clean = `${u.origin}${u.pathname}`.replace(/\/+$/, '');
+  return /\/v\d+$/.test(clean) ? clean : `${clean}/v1`;
 }
 
 // Ollama's OpenAI-compat API streams `delta.thinking` and accepts `think`.
@@ -160,7 +173,12 @@ function isOllamaLike(provider, base) {
 
 // OpenRouter-only request knob — do NOT send to generic custom endpoints.
 function isOpenRouterBase(base) {
-  return /openrouter\.ai/i.test(String(base || ''));
+  try {
+    const u = new URL(String(base || ''));
+    return u.protocol === 'https:' && (u.hostname === 'openrouter.ai' || u.hostname.endsWith('.openrouter.ai'));
+  } catch {
+    return false;
+  }
 }
 
 // Read reasoning from any OpenAI-compatible delta field (vLLM, DeepSeek, etc.).
