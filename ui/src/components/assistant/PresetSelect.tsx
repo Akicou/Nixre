@@ -28,7 +28,7 @@ export function PresetSelect({ conversationId, newPreset, onNewPreset, running }
     let live = true;
     request(conversationId).then(s => { if (live) setSettings(s.settings); }).catch(err => { if (live) setError(err.message); });
     return () => { live = false; };
-  }, [conversationId, running]);
+  }, [conversationId]);
   const change = async (preset: string) => {
     if (!conversationId) return onNewPreset(preset);
     if (!settings) return;

@@ -8,7 +8,9 @@
 //     offline or canned-response fallback.
 
 import type { AssistantProviderProfile } from './assistantProfiles';
+import * as aiApi from './aiApi';
 import type { ChatTurn } from './aiApi';
+import { getMode } from './assistantModes';
 import * as sync from './syncApi';
 import { parseShownImages, toMultimodalParts, type ChatImage } from './chatImages';
 import { peelTrace, withTrace, type SessionTraceEntry, type TokenUsage } from './sessionTrace';
@@ -181,7 +183,7 @@ export async function runCompaction(
   profile: AssistantProviderProfile,
   overrides: { model?: string } = {},
 ): Promise<string> {
-  const { streamAiChat } = await import('./aiApi');
+  const { streamAiChat } = aiApi;
 
   const { summary: previousSummary } = buildModelContext(messages);
   const start = lastCompactionIndex(messages) + 1;
@@ -479,9 +481,6 @@ export async function* runRealTurn(
     };
   } = {},
 ): AsyncGenerator<EngineEvent> {
-  const aiApi = await import('./aiApi');
-  const { getMode } = await import('./assistantModes');
-
   const mode = getMode(overrides.mode);
   const signal = overrides.signal;
   const useTools = overrides.agent === true && Boolean(overrides.repoPath);

@@ -51,6 +51,8 @@ export const Settings: React.FC<SettingsProps> = ({ user, onUserChange }) => {
   // Tokens state
   const [tokens, setTokens] = useState<Token[]>([]);
   const [tokenTitle, setTokenTitle] = useState('');
+  const [tokenError, setTokenError] = useState('');
+  const [creatingToken, setCreatingToken] = useState(false);
   const [generatedToken, setGeneratedToken] = useState<string | null>(null);
 
   const [githubSecret, setGithubSecret] = useState<UserSecret | null>(null);
@@ -192,13 +194,19 @@ export const Settings: React.FC<SettingsProps> = ({ user, onUserChange }) => {
   // Handle Token
   const handleCreateToken = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tokenTitle) return;
+    if (!tokenTitle.trim() || creatingToken) return;
+    setTokenError('');
+    setCreatingToken(true);
     try {
-      const res = await api.createToken(tokenTitle, daysToNanoseconds(30));
+      const res = await api.createToken(tokenTitle.trim(), 30 * 24 * 60 * 60 * 1000);
       setGeneratedToken(res.access_token);
       setTokenTitle('');
       loadAll();
-    } catch {}
+    } catch (err: any) {
+      setTokenError(err?.message || 'Failed to generate token.');
+    } finally {
+      setCreatingToken(false);
+    }
   };
 
   const handleSaveGithub = async (e: React.FormEvent) => {
@@ -515,7 +523,7 @@ export const Settings: React.FC<SettingsProps> = ({ user, onUserChange }) => {
 
                 <div className="flex items-center justify-end gap-3">
                   {profileMsg && (
-                    <span className={`text-[11px] ${profileMsg === 'Saved.' ? 'text-txt-open' : 'text-feedback-error-text'}`}>
+                    <span className={`text-[11px] ${/saved/i.test(profileMsg) && !/failed/i.test(profileMsg) ? 'text-txt-open' : 'text-feedback-error-text'}`}>
                       {profileMsg}
                     </span>
                   )}
@@ -733,7 +741,7 @@ export const Settings: React.FC<SettingsProps> = ({ user, onUserChange }) => {
               <form onSubmit={handleCreateToken} className="flex gap-3">
                 <input
                   type="text"
-                  placeholder="Token name (e.g. CI/CD or CLI)"
+                  placeholder="Token name (e.g. ci-deploy or cli)"
                   value={tokenTitle}
                   onChange={e => setTokenTitle(e.target.value)}
                   className="flex-1 px-3 py-2 rounded-md bg-surface-base border border-border-subtle text-txt-primary text-xs focus:border-brand transition"
@@ -741,11 +749,13 @@ export const Settings: React.FC<SettingsProps> = ({ user, onUserChange }) => {
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded bg-brand text-white text-xs font-medium hover:bg-brand-hover transition shadow-sm"
+                  disabled={creatingToken}
+                  className="px-4 py-2 rounded bg-brand text-white text-xs font-medium hover:bg-brand-hover disabled:opacity-50 transition shadow-sm"
                 >
-                  Generate Token
+                  {creatingToken ? 'Generating…' : 'Generate Token'}
                 </button>
               </form>
+              {tokenError && <p className="text-[11px] text-feedback-error-text">{tokenError}</p>}
 
               <div className="space-y-2">
                 {tokens.map(t => (

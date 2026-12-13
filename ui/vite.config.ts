@@ -37,5 +37,22 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('react-router') || id.includes('/react-dom/') || id.includes('/react/')) {
+            return 'react-vendor';
+          }
+          if (id.includes('react-markdown') || id.includes('remark-') || id.includes('rehype-') || id.includes('highlight.js') || id.includes('lowlight') || id.includes('mdast') || id.includes('hast') || id.includes('micromark')) {
+            return 'markdown-vendor';
+          }
+          if (id.includes('lucide-react')) {
+            return 'icons-vendor';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

@@ -6,6 +6,10 @@
    Version this palette with the component CSS: the CDN can cache /colors.css
    for hours, so new heatmap tokens must ship in the hashed stylesheet. */
 :root {
+  /* RGB channel tokens so Tailwind slash-opacity modifiers (e.g. bg-brand/10)
+     work reliably alongside the hex palette in colors.css. */
+  --color-brand-bg-rgb: 22 95 204;
+  --color-brand-hover-rgb: 37 115 232;
   --color-contribution-0: var(--color-surface-subtle);
   --color-contribution-1: var(--color-accent-green-200);
   --color-contribution-2: var(--color-accent-green-400);

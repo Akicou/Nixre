@@ -137,6 +137,13 @@ export async function subscribeAgentJob(
     reconnect = true;
     cancelConnection();
   };
+  const onFocus = () => {
+    if (document.visibilityState === 'hidden' || signal?.aborted) return;
+    // Avoid tearing down a healthy active stream on casual window focus.
+    if (Date.now() - lastActivity < 10_000) return;
+    reconnect = true;
+    cancelConnection();
+  };
   const watchdog = setInterval(() => {
     if (Date.now() - lastActivity >= 45_000) {
       reconnect = true;
@@ -145,7 +152,7 @@ export async function subscribeAgentJob(
   }, 5_000);
   signal?.addEventListener('abort', cancelConnection);
   document.addEventListener('visibilitychange', wake);
-  window.addEventListener('focus', wake);
+  window.addEventListener('focus', onFocus);
   window.addEventListener('pageshow', wake);
   window.addEventListener('online', wake);
   try {
@@ -194,7 +201,7 @@ export async function subscribeAgentJob(
     clearInterval(watchdog);
     signal?.removeEventListener('abort', cancelConnection);
     document.removeEventListener('visibilitychange', wake);
-    window.removeEventListener('focus', wake);
+    window.removeEventListener('focus', onFocus);
     window.removeEventListener('pageshow', wake);
     window.removeEventListener('online', wake);
   }

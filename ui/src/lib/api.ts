@@ -903,7 +903,7 @@ class ApiClient {
   }
 
   async deletePublicKey(identifier: string): Promise<void> {
-    return this.request(`/user/publickeys/${identifier}`, { method: 'DELETE' });
+    return this.request(`/user/publickeys/${encodeURIComponent(identifier)}`, { method: 'DELETE' });
   }
 
   // Extra emails whose commits count as this account's.
@@ -932,7 +932,7 @@ class ApiClient {
   }
 
   async deleteToken(identifier: string): Promise<void> {
-    return this.request(`/user/tokens/${identifier}`, { method: 'DELETE' });
+    return this.request(`/user/tokens/${encodeURIComponent(identifier)}`, { method: 'DELETE' });
   }
 
   async listSecrets(): Promise<UserSecret[]> {

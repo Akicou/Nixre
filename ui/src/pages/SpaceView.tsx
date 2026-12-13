@@ -33,7 +33,7 @@ import { SocialLinksEditor, savedSocialsMessage } from '../components/SocialLink
 import { ContributionGraph, contributionYears } from '../components/ContributionGraph';
 import { SpaceDeployments } from '../components/SpaceDeployments';
 
-const Markdown = React.lazy(() => import('../components/Markdown').then(m => ({ default: m.Markdown })));
+import { Markdown } from '../components/Markdown';
 
 const SOCIAL_ICONS: Record<string, React.FC<{ className?: string }>> = {
   github: GitBranch,

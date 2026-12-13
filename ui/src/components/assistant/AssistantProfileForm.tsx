@@ -226,8 +226,8 @@ export const AssistantProfileForm: React.FC<AssistantProfileFormProps> = ({
     }
   };
 
-  const saveRepoProfile = async () => {
-    if (repoPath) await setRepoProfile(repoPath, repoProfile).catch(() => {});
+  const saveRepoProfile = async (next: AssistantRepoProfile = repoProfile) => {
+    if (repoPath) await setRepoProfile(repoPath, next).catch(() => {});
   };
 
   if (loading) {
@@ -533,8 +533,9 @@ export const AssistantProfileForm: React.FC<AssistantProfileFormProps> = ({
           fields={getPlugin('nixre-assistant')?.accessFields ?? []}
           initial={repoProfile as unknown as Record<string, string | number | boolean>}
           onSubmit={values => {
-            setRepoProfileState(values as unknown as AssistantRepoProfile);
-            saveRepoProfile();
+            const next = values as unknown as AssistantRepoProfile;
+            setRepoProfileState(next);
+            void saveRepoProfile(next);
           }}
           onSubmitLabel="Save access profile"
         />
