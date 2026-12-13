@@ -83,6 +83,17 @@ export function createApp({ pool = sharedPool, authenticate: authenticateOverrid
   // No hop counts: a directly connected caller must not be able to supply XFF.
   app.set('trust proxy', String(process.env.TRUSTED_PROXY_CIDRS || '').split(',').map(s => s.trim()).filter(Boolean));
   app.use(securityHeaders);
+  // Malformed percent-encoding / NUL bytes in the path are a client error.
+  app.use((req, res, next) => {
+    const raw = req.url.split('?')[0];
+    try {
+      if (decodeURIComponent(raw).includes('\0')) throw new URIError('NUL');
+    } catch {
+      res.status(400).json({ message: 'Invalid URL encoding' });
+      return;
+    }
+    next();
+  });
   app.use((_req, res, next) => { res.set('X-Nixre-Revision', process.env.NIXRE_REVISION || 'unknown'); next(); });
   app.use(updateMaintenance());
   app.use(['/api/v1', '/api/sync/v1'], createRequestMiddleware(authenticate));
@@ -158,6 +169,18 @@ export function requestErrorHandler(err, _req, res, next) {
   if (res.headersSent) return next(err);
   if (err.type === 'entity.too.large') return res.status(413).json({ message: 'Request body is too large' });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ message: 'Invalid JSON body' });
+  if (err instanceof URIError || err.code === 'ERR_INVALID_URL') {
+    return res.status(400).json({ message: 'Invalid URL encoding' });
+  }
+  // Postgres data exceptions (class 22: bad integer syntax, out of range,
+  // negative LIMIT, ...) are client input errors, never a server fault, and
+  // must not leak raw SQL driver text.
+  if (typeof err.code === 'string' && /^22/.test(err.code)) {
+    return res.status(400).json({ message: 'Invalid request parameter' });
+  }
+  if (err.status >= 400 && err.status < 500 && (err.expose || err.exposeMessage !== false) && !err.code) {
+    return res.status(err.status).json({ message: err.message });
+  }
   if (err.status >= 400 && err.status < 500 && err.expose) {
     return res.status(err.status).json({ message: err.message });
   }
@@ -204,12 +227,20 @@ function assertRequiredSecrets() {
     problems.push('AI_SECRET must be at least 32 characters');
   }
 
+  if (internal && aiSecret && internal === aiSecret) {
+    problems.push('INTERNAL_TOKEN and AI_SECRET must be distinct secrets');
+  }
+
   // Permit a maintenance boot with legacy DB credentials so operators can
   // migrate deliberately, but make the required rotation visible.
   const dbUrl = String(process.env.DATABASE_URL || '');
-  if (process.env.PGPASSWORD === 'nixre' || /\/\/[^:@/]*:nixre@/.test(dbUrl)) {
+  if (
+    process.env.PGPASSWORD === 'nixre' ||
+    process.env.PGPASSWORD === 'change-me-db-password' ||
+    /\/\/[^:@/]*:(?:nixre|change-me-db-password)@/.test(dbUrl)
+  ) {
     console.warn(
-      '[core] WARNING: database uses the legacy default password. ' +
+      '[core] WARNING: database uses a published default password. ' +
         'Rotate the PostgreSQL role password and configuration before reopening ingress.',
     );
   }
@@ -251,7 +282,11 @@ async function boot() {
       await migrate(pool);
       break;
     } catch (err) {
-      if (retries === 0) throw err;
+      const code = String(err?.code || '');
+      const transient =
+        ['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EHOSTUNREACH', '57P03'].includes(code) ||
+        code.startsWith('08');
+      if (retries === 0 || !transient) throw err;
       console.log(`Database not ready (${err.message}), retrying...`);
       await new Promise(r => setTimeout(r, 2000));
     }
@@ -260,12 +295,54 @@ async function boot() {
   if (settings.registrationClosed) console.log('Registration closed (signup kill switch active)');
   await sweepStaleRuns(pool);
   await initSandbox();
-  await bootDeployments();
+  const deployProxy = await bootDeployments();
   await bootActions();
   await bootSecurityScan();
-  createApp().listen(PORT, () => {
+  // Periodic webhook retry sweeper so failed deliveries retry without waiting
+  // for an unrelated push on another repo.
+  scheduleSafe('webhook-sweep', async () => {
+    const { sweep } = await import('./lib/webhooks.js');
+    await sweep(pool);
+  }, Number(process.env.WEBHOOK_SWEEP_MS || 30_000));
+
+  const server = createApp().listen(PORT, () => {
     console.log(`nixre-core listening on :${PORT} — sovereign, no forge dependency`);
   });
+
+  let shuttingDown = false;
+  const shutdown = signal => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[core] received ${signal}, shutting down gracefully...`);
+    const forceTimer = setTimeout(() => {
+      console.error('[core] shutdown timed out, forcing exit');
+      process.exit(1);
+    }, 20_000);
+    forceTimer.unref();
+    Promise.allSettled([
+      new Promise(resolve => server.close(() => resolve())),
+      deployProxy ? deployProxy.stop().catch(() => {}) : Promise.resolve(),
+    ])
+      .then(() => pool.end().catch(() => {}))
+      .finally(() => process.exit(0));
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+function scheduleSafe(label, fn, rawMs) {
+  const ms = Number.isFinite(rawMs) && rawMs >= 1000 ? rawMs : 30_000;
+  let inFlight = false;
+  const timer = setInterval(() => {
+    if (inFlight) return;
+    inFlight = true;
+    Promise.resolve()
+      .then(fn)
+      .catch(err => console.error(`[core] ${label} failed:`, err?.message || err))
+      .finally(() => { inFlight = false; });
+  }, ms);
+  timer.unref();
+  return timer;
 }
 
 // Deployments: reconcile in-flight runs from a previous process, autostart
@@ -306,8 +383,9 @@ async function bootDeployments() {
   await deployEngine.sweep().catch(err => console.error('deploy sweep failed:', err.message));
 
   const proxyPort = Number(process.env.DEPLOY_PROXY_PORT || 3003);
+  let proxy = null;
   if (proxyPort > 0) {
-    const proxy = createDeployProxy({ pool, engine: deployEngine });
+    proxy = createDeployProxy({ pool, engine: deployEngine });
     setDeployProxy(proxy);
     try {
       const addr = await proxy.listen(proxyPort, process.env.DEPLOY_PROXY_BIND || undefined);
@@ -317,22 +395,17 @@ async function bootDeployments() {
     }
   }
 
-  const sweepMs = Number(process.env.DEPLOY_SWEEP_MS || 60_000);
-  setInterval(() => void deployEngine.sweep().catch(() => {}), sweepMs).unref();
-
-  const probeMs = Number(process.env.DEPLOY_PROBE_MS || 30_000);
-  setInterval(() => void deployEngine.probeTick().catch(() => {}), probeMs).unref();
-
-  const metricsMs = Number(process.env.DEPLOY_METRICS_MS || 10_000);
-  setInterval(() => void deployEngine.metricsTick().catch(() => {}), metricsMs).unref();
+  scheduleSafe('deploy-sweep', () => deployEngine.sweep(), Number(process.env.DEPLOY_SWEEP_MS || 60_000));
+  scheduleSafe('deploy-probe', () => deployEngine.probeTick(), Number(process.env.DEPLOY_PROBE_MS || 30_000));
+  scheduleSafe('deploy-metrics', () => deployEngine.metricsTick(), Number(process.env.DEPLOY_METRICS_MS || 10_000));
 
   // Tunnel health is instance-wide, not per service: every public hostname on
   // this host rides one cloudflared. Skipped entirely when no metrics URL is
   // configured, so a host that does not use a tunnel writes no rows.
   if (process.env.TUNNEL_METRICS_URL) {
-    const tunnelMs = Number(process.env.TUNNEL_PROBE_MS || 30_000);
-    setInterval(() => void deployEngine.tunnelTick().catch(() => {}), tunnelMs).unref();
+    scheduleSafe('deploy-tunnel', () => deployEngine.tunnelTick(), Number(process.env.TUNNEL_PROBE_MS || 30_000));
   }
+  return proxy;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

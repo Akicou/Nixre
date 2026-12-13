@@ -211,16 +211,28 @@ function httpError(status, message) {
 // Repo-relative path: no absolute, no `.` / `..` segments, no NUL.
 export function validGitPath(filePath) {
   const s = String(filePath || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
-  if (!s || s.length > 512 || s.includes('\0')) return null;
+  if (!s || s.length > 512 || /[\x00-\x1f\x7f]/.test(s)) return null;
   const parts = s.split('/');
-  if (parts.some(p => !p || p === '.' || p === '..')) return null;
+  if (parts.some(p => !p || p === '.' || p === '..' || p.toLowerCase() === '.git')) return null;
+  return s;
+}
+
+const MAX_BLOB_BYTES = Number(process.env.GIT_MAX_BLOB_BYTES) || 16 * 1024 * 1024;
+
+// A ref/branch/sha handed to git must never be parseable as an option
+// (--upload-pack=..., --output=...) or contain control characters.
+export function safeRef(ref) {
+  const s = String(ref ?? '');
+  if (!s || s.length > 300 || s.startsWith('-') || /[\x00-\x20\x7f]/.test(s)) {
+    throw httpError(400, 'Invalid ref');
+  }
   return s;
 }
 
 // Lightweight git-check-ref-format for branch names we create or check out.
 export function validBranchName(name) {
   const s = String(name || '').trim();
-  if (!s || s.length > 200 || s === 'HEAD') return null;
+  if (!s || s.length > 200 || s === 'HEAD' || s.startsWith('-')) return null;
   if (s.startsWith('/') || s.endsWith('/') || s.includes('//') || s.includes('..')) return null;
   if (s.endsWith('.lock') || /[\s\\~\^:?*\[\@\{]/.test(s) || s.includes('\0')) return null;
   if (!/^[A-Za-z0-9._/-]+$/.test(s)) return null;
@@ -260,7 +272,7 @@ export async function commitFiles(space, repo, {
   const identity = ['-c', `user.name=${authorName}`, '-c', `user.email=${authorEmail}`];
 
   try {
-    await exec('git', ['clone', '--branch', src, '--single-branch', dir, tmp]);
+    await exec('git', ['clone', '-c', 'core.symlinks=false', '--branch', src, '--single-branch', dir, tmp]);
     if (baseSha) {
       const { stdout } = await exec('git', ['-C', tmp, 'rev-parse', 'HEAD']);
       if (stdout.trim() !== String(baseSha).trim()) {
@@ -287,6 +299,17 @@ export async function commitFiles(space, repo, {
       }
       const abs = resolveUnder(tmp, rel);
       if (!abs) throw httpError(400, 'Invalid file path');
+      // Refuse to write through a symlink anywhere along the path.
+      {
+        const { lstat } = await import('node:fs/promises');
+        let cur = tmp;
+        for (const seg of rel.split('/')) {
+          cur = path.join(cur, seg);
+          const st = await lstat(cur).catch(() => null);
+          if (!st) break;
+          if (st.isSymbolicLink()) throw httpError(400, 'Invalid file path');
+        }
+      }
       let exists = false;
       try {
         await access(abs, constants.F_OK);
@@ -322,6 +345,7 @@ export async function commitFiles(space, repo, {
 
 // Tree listing at a ref + path. Returns [{ type: 'file'|'dir', name, size }]
 export async function listTree(space, repo, ref, dirPath = '') {
+  safeRef(ref);
   const at = dirPath ? `${ref}:${dirPath}` : `${ref}:`;
   const out = await git(repoDir(space, repo), ['ls-tree', '-l', '-z', '--full-name', at]);
   const entries = [];
@@ -343,13 +367,16 @@ export async function listTree(space, repo, ref, dirPath = '') {
 
 // Blob content + size. Returns raw Buffer (binary-safe).
 export async function readBlob(space, repo, ref, filePath) {
+  safeRef(ref);
   const dir = repoDir(space, repo);
+  const sizeOut = await git(dir, ['cat-file', '-s', `${ref}:${filePath}`]);
+  const size = Number(sizeOut.trim());
+  if (size > MAX_BLOB_BYTES) throw httpError(413, 'File is too large to display');
   const { stdout } = await exec('git', ['-C', dir, 'cat-file', '-p', `${ref}:${filePath}`], {
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: MAX_BLOB_BYTES + 1024,
     encoding: 'buffer',
   });
-  const sizeOut = await git(dir, ['cat-file', '-s', `${ref}:${filePath}`]);
-  return { content: stdout, size: Number(sizeOut.trim()) };
+  return { content: stdout, size };
 }
 
 const US = '\u001f'; // unit separator for --format fields
@@ -358,6 +385,9 @@ const US = '\u001f'; // unit separator for --format fields
 // log is narrowed to commits touching that file/folder (GitHub "History").
 // `follow` follows a single path across renames.
 export async function listCommits(space, repo, ref, { page = 1, limit = 25, path, follow = false } = {}) {
+  safeRef(ref);
+  page = Math.max(1, Math.min(10000, Math.trunc(Number(page)) || 1));
+  limit = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 25));
   const dir = repoDir(space, repo);
   const skip = (page - 1) * limit;
   const fmt = ['%H', '%h', '%s', '%b', '%an', '%ae', '%aI', '%cI'].join(US);
@@ -425,6 +455,7 @@ export async function recentCommits(space, repo, { since, limit = 200 } = {}) {
 
 // Parse one commit record for `show <ref>` (used by getCommit).
 async function readSingleCommit(space, repo, ref) {
+  safeRef(ref);
   const dir = repoDir(space, repo);
   const fmt = ['%H', '%h', '%s', '%b', '%an', '%ae', '%aI', '%cI', '%P'].join(US);
   const out = await git(dir, ['show', '-s', `--format=${fmt}%n${US}${US}`, ref]);
@@ -451,6 +482,7 @@ async function readSingleCommit(space, repo, ref) {
 // parent to diff against, so it falls back to `show --numstat` (names + counts
 // only, no patch).
 export async function getCommit(space, repo, ref) {
+  safeRef(ref);
   const commit = await readSingleCommit(space, repo, ref);
   if (commit.parents.length > 0) {
     const files = await diffRefs(space, repo, `${commit.sha}^`, commit.sha);
@@ -494,6 +526,7 @@ export async function getCommit(space, repo, ref) {
 // Swapping them reverses the meaning, hence the explicit argument order here.
 export async function aheadBehind(space, repo, ref, base) {
   if (!ref || !base || ref === base) return { ahead: 0, behind: 0 };
+  safeRef(ref); safeRef(base);
   try {
     const out = await git(repoDir(space, repo), ['rev-list', '--left-right', '--count', `${ref}...${base}`]);
     const [ahead, behind] = out.trim().split(/\s+/).map(Number);
@@ -531,11 +564,13 @@ export async function resolveDefaultBranch(space, repo, fallback = 'main') {
 // --- pull request support (phase 3) --------------------------------------------
 
 export async function mergeBase(space, repo, target, source) {
+  safeRef(target); safeRef(source);
   const out = await git(repoDir(space, repo), ['merge-base', target, source]);
   return out.trim();
 }
 
 export async function branchExists(space, repo, branch) {
+  if (!validBranchName(branch)) return false;
   try {
     await git(repoDir(space, repo), ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
     return true;
@@ -549,6 +584,7 @@ export async function branchExists(space, repo, branch) {
 // patch is the raw unified diff for that file (base64-encoded by the caller
 // to match the UI's wire format).
 export async function diffRefs(space, repo, target, source) {
+  safeRef(target); safeRef(source);
   const base = await mergeBase(space, repo, target, source);
   const dir = repoDir(space, repo);
   // numstat: <adds> <dels> <path> (binary -> "- - path")
@@ -609,6 +645,7 @@ export async function diffRefs(space, repo, target, source) {
 
 /** True when every commit of `source` is already reachable from `target`. */
 export async function isFullyMerged(space, repo, target, source) {
+  safeRef(target); safeRef(source);
   const dir = repoDir(space, repo);
   try {
     await git(dir, ['merge-base', '--is-ancestor', `refs/heads/${source}`, `refs/heads/${target}`]);
@@ -641,6 +678,7 @@ function mergeError(message, code, cause) {
 // `target..source` is the two-dot range, which is exactly
 // `merge-base(target, source)..source`.
 export async function commitsAhead(space, repo, target, source, { limit = 100 } = {}) {
+  safeRef(target); safeRef(source);
   const t = validBranchName(target);
   const s = validBranchName(source);
   if (!t || !s) throw httpError(400, 'Invalid branch name');
@@ -660,6 +698,7 @@ export async function commitsAhead(space, repo, target, source, { limit = 100 } 
 //   'merge_conflict'  — the two branches genuinely conflict
 //   'merge_failed'    — anything else (push race, disk, git blowing up)
 export async function mergeBranches(space, repo, target, source, method, { authorName, authorEmail }) {
+  safeRef(target); safeRef(source);
   const dir = repoDir(space, repo);
   for (const [label, branch] of [['target', target], ['source', source]]) {
     if (!(await branchExists(space, repo, branch))) {

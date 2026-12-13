@@ -27,6 +27,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   const bodyId = useId();
   const confirm = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -35,7 +37,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCancel();
+        onCancelRef.current();
       } else if (event.key === 'Tab') {
         event.preventDefault();
         event.stopPropagation();
@@ -48,7 +50,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       document.removeEventListener('keydown', onKeyDown, true);
       if (opener?.isConnected) opener.focus();
     };
-  }, [onCancel]);
+  }, []);
 
   return createPortal(
     <div

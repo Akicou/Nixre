@@ -33,8 +33,8 @@ export default {
           strong: 'var(--color-border-strong)',
         },
         brand: {
-          DEFAULT: 'var(--color-brand-bg)',
-          hover: 'var(--color-brand-hover)',
+          DEFAULT: 'rgb(var(--color-brand-bg-rgb, 22 95 204) / <alpha-value>)',
+          hover: 'rgb(var(--color-brand-hover-rgb, 37 115 232) / <alpha-value>)',
         },
         feedback: {
           error: {

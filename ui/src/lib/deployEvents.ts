@@ -15,7 +15,7 @@ export interface DeployEvent {
 }
 
 export function deployEventsUrl(space: string, repo: string, serviceId: number): string {
-  return `/api/v1/repos/${space}/${repo}/+/deployments/services/${serviceId}/events`;
+  return `/api/v1/repos/${encodeURIComponent(space)}/${encodeURIComponent(repo)}/+/deployments/services/${serviceId}/events`;
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   listBranches,
   resolveDefaultBranch,
   validRefSegment,
+  validBranchName,
   commitFiles,
 } from '../git/repo.js';
 import { openPrCounts } from './pullreq.js';
@@ -112,6 +113,15 @@ async function canAccessSpace(pool, spaceUid, user) {
 
 async function canWriteRepo(pool, spaceUid, user) {
   return canAccessSpace(pool, spaceUid, user);
+}
+
+// Settings, visibility, transfer and deletion are owner/admin powers — a plain
+// org member may push code but must not be able to delete or expose repos.
+async function canManageRepo(pool, spaceUid, user) {
+  if (!user) return false;
+  if (user.admin) return true;
+  const role = await spaceRole(pool, spaceUid, user);
+  return role === 'owner' || role === 'admin';
 }
 
 // Read access for a loaded repo row. Every content/commits/branches read goes
@@ -555,7 +565,7 @@ export function forgeRoutes(pool, authenticate) {
       res.status(400).json({ message: 'Transfer ownership instead of changing an owner\'s role' });
       return;
     }
-    if (flags.role === 'admin' && current !== 'member') {
+    if (flags.role === 'admin' && (current !== 'member' || nextRole !== 'member')) {
       res.status(403).json({ message: 'Admins can only change members' });
       return;
     }
@@ -699,9 +709,13 @@ export function forgeRoutes(pool, authenticate) {
     const spaceUid = String(req.body?.parent_ref || '');
     const uid = String(req.body?.uid || '').trim();
     const description = String(req.body?.description || '');
-    const isPublic = req.body?.is_public !== false;
+    let isPublic = req.body?.is_public !== false;
     const readme = req.body?.readme !== false;
     const defaultBranch = String(req.body?.default_branch || 'main');
+    if (!validBranchName(defaultBranch)) {
+      res.status(400).json({ message: 'Invalid default branch' });
+      return;
+    }
     const readmeContent = req.body?.readmeContent ? String(req.body.readmeContent) : undefined;
 
     if (!validRefSegment(spaceUid) || !validRefSegment(uid)) {
@@ -717,6 +731,8 @@ export function forgeRoutes(pool, authenticate) {
       res.status(403).json({ message: 'No write access to this space' });
       return;
     }
+    // A repo in a private space is never world-readable.
+    if (!space.rows[0].is_public) isPublic = false;
     const existing = await pool.query(
       'SELECT * FROM repos WHERE space_uid = $1 AND uid = $2',
       [spaceUid, uid],
@@ -791,7 +807,7 @@ export function forgeRoutes(pool, authenticate) {
       res.status(404).json({ message: 'Repository not found' });
       return;
     }
-    if (!(await canWriteRepo(pool, repo.space_uid, req.auth.user))) {
+    if (!(await canManageRepo(pool, repo.space_uid, req.auth.user))) {
       res.status(403).json({ message: 'No write access' });
       return;
     }
@@ -813,7 +829,7 @@ export function forgeRoutes(pool, authenticate) {
       res.status(404).json({ message: 'Repository not found' });
       return;
     }
-    if (!(await canWriteRepo(pool, repo.space_uid, req.auth.user))) {
+    if (!(await canManageRepo(pool, repo.space_uid, req.auth.user))) {
       res.status(403).json({ message: 'No write access' });
       return;
     }
@@ -889,7 +905,7 @@ export function forgeRoutes(pool, authenticate) {
       res.status(404).json({ message: 'Repository not found' });
       return;
     }
-    if (!(await canWriteRepo(pool, repo.space_uid, req.auth.user))) {
+    if (!(await canManageRepo(pool, repo.space_uid, req.auth.user))) {
       res.status(403).json({ message: 'No write access' });
       return;
     }

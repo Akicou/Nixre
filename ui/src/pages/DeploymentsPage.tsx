@@ -1116,7 +1116,7 @@ const ServiceDetail: React.FC<{ service: DeployService; onChanged: () => void; o
     if (evt.type === 'status') triggerRefresh();
   }), [space, repoUid, service.id, triggerRefresh]);
 
-  const busyNow = ['queued', 'building', 'releasing'].includes(service.status);
+  const busyNow = ['deploying', 'queued', 'building', 'releasing'].includes(service.status);
   const lastFailedId = service.last_failed_deployment_id;
 
   const [renameEditing, setRenameEditing] = useState(false);
@@ -1146,7 +1146,7 @@ const ServiceDetail: React.FC<{ service: DeployService; onChanged: () => void; o
         setRenameEditing(false);
         triggerRefresh();
       } else {
-        setRenameError('Die Umbenennung wurde nicht übernommen.');
+        setRenameError('The rename was not applied.');
       }
     } catch (err: any) {
       setRenameError(err?.message || err?.data?.message || 'Umbenennen fehlgeschlagen.');
@@ -1448,7 +1448,10 @@ const EnvPanel: React.FC<{ service: DeployService; onChanged: () => void }> = ({
         }
       });
       setFileText(serializeDotenv(out) + (missing.length ? `\n# NOTE: could not read: ${missing.join(', ')} (empty below)\n` : ''));
-      setFileLoaded(true);
+      if (missing.length) {
+        setErr(`Could not reveal ${missing.length} secret(s) (${missing.join(', ')}). Refusing to overwrite until reloaded or revealed to prevent wiping values.`);
+      }
+      setFileLoaded(missing.length === 0);
       setFileLoading(false);
     } catch {
       setFileText(serializeDotenv(seeded));

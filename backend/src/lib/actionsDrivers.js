@@ -203,12 +203,11 @@ export function createDockerRunner({ serverUrl = process.env.NIXRE_PUBLIC_URL ||
         },
         HostConfig: {
           Memory: memory,
+          MemorySwap: memory,
           NanoCpus: nanoCpus,
           PidsLimit: Number(process.env.NIXRE_ACTIONS_PIDS_LIMIT || 2048),
           Init: true,
-          // Default capabilities minus the network/device ones CI never needs;
-          // package managers (apt drops to _apt) still work as root.
-          CapDrop: ['NET_RAW', 'MKNOD', 'AUDIT_WRITE'],
+          CapDrop: ['ALL'],
           SecurityOpt: ['no-new-privileges:true'],
         },
         NetworkingConfig: { EndpointsConfig: { [network]: {} } },
@@ -278,14 +277,19 @@ export function createDockerRunner({ serverUrl = process.env.NIXRE_PUBLIC_URL ||
 
     async collectFiles(handle) {
       let text = '';
+      const MAX_COLLECT_BYTES = 256 * 1024;
       await dockerExec(handle.container, handle.docker, {
         cmd: [
           '/bin/sh',
           '-c',
-          `for f in output env path; do printf '\\036%s\\n' "$f"; cat ${STATE_DIR}/$f 2>/dev/null; : > ${STATE_DIR}/$f; done`,
+          `for f in output env path; do p="${STATE_DIR}/$f"; printf '\\036%s\\n' "$f"; if [ -f "$p" ] && [ ! -L "$p" ]; then head -c 65536 "$p" 2>/dev/null; : > "$p"; fi; done`,
         ],
         workdir: '/',
-        onStdout: d => (text += d.toString('utf8')),
+        onStdout: d => {
+          if (text.length < MAX_COLLECT_BYTES) {
+            text += d.toString('utf8').slice(0, MAX_COLLECT_BYTES - text.length);
+          }
+        },
       });
       const files = {};
       for (const part of text.split('\u001e').slice(1)) {

@@ -192,16 +192,19 @@ Rules:
 export async function runSecurityScan({ pool = sharedPool, trigger = 'schedule', force = false, deps = {} } = {}) {
   if (running) return { skipped: 'already running' };
   running = true;
-  const started = Date.now();
-  const { rows: [scan] } = await pool.query(
-    `INSERT INTO security_scans (started, status, trigger_kind) VALUES ($1,'running',$2) RETURNING id`, [started, trigger],
-  );
-  const finish = (fields) => pool.query(
-    `UPDATE security_scans SET finished=$2, status=$3, summary=$4, error=$5, findings=$6, issues_created=$7, fingerprint=$8, report=$9::jsonb WHERE id=$1`,
-    [scan.id, Date.now(), fields.status, fields.summary ?? '', fields.error ?? null, fields.findings ?? 0, fields.issues ?? 0,
-      fields.fingerprint ?? null, fields.markdown ? JSON.stringify({ markdown: fields.markdown }) : null],
-  );
+  let scan = null;
+  let finish = null;
   try {
+    const started = Date.now();
+    const inserted = await pool.query(
+      `INSERT INTO security_scans (started, status, trigger_kind) VALUES ($1,'running',$2) RETURNING id`, [started, trigger],
+    );
+    scan = inserted.rows[0];
+    finish = (fields) => pool.query(
+      `UPDATE security_scans SET finished=$2, status=$3, summary=$4, error=$5, findings=$6, issues_created=$7, fingerprint=$8, report=$9::jsonb WHERE id=$1`,
+      [scan.id, Date.now(), fields.status, fields.summary ?? '', fields.error ?? null, fields.findings ?? 0, fields.issues ?? 0,
+        fields.fingerprint ?? null, fields.markdown ? JSON.stringify({ markdown: fields.markdown }) : null],
+    );
     const docker = deps.docker ?? await getDocker();
     if (!docker) throw new Error('Docker is not available to nixre-core');
     const notes = [];
@@ -234,8 +237,10 @@ export async function runSecurityScan({ pool = sharedPool, trigger = 'schedule',
     });
     return { id: scan.id, status: 'ok' };
   } catch (err) {
-    await finish({ status: 'error', error: String(err?.message ?? err).slice(0, 500), summary: 'Scan failed.' }).catch(() => {});
-    return { id: scan.id, status: 'error' };
+    if (finish) {
+      await finish({ status: 'error', error: String(err?.message ?? err).slice(0, 500), summary: 'Scan failed.' }).catch(() => {});
+    }
+    return { id: scan?.id ?? null, status: 'error' };
   } finally {
     running = false;
   }

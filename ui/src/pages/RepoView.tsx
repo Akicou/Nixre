@@ -55,7 +55,9 @@ export const RepoView: React.FC<{ user?: User | null }> = ({ user = null }) => {
   const currentNodeType = resolveNodeType(searchParams.get('type'));
   const prParam = searchParams.get('pr');
   const commitParam = searchParams.get('commit');
-  const selectedPrNumber: number | 'new' | null = prParam === 'new' ? 'new' : prParam ? Number(prParam) : null;
+  const prNum = Number(prParam);
+  const selectedPrNumber: number | 'new' | null =
+    prParam === 'new' ? 'new' : Number.isInteger(prNum) && prNum > 0 ? prNum : null;
   const issueParam = searchParams.get('issue');
   const selectedIssue: number | 'new' | null = issueParam === 'new' ? 'new' : Number(issueParam) || null;
   const runParam = Number(searchParams.get('run')) || null;
@@ -69,6 +71,8 @@ export const RepoView: React.FC<{ user?: User | null }> = ({ user = null }) => {
   const [commits, setCommits] = useState<Commit[]>([]);
   const [commitDetail, setCommitDetail] = useState<CommitDetail | null>(null);
   const [latestCommit, setLatestCommit] = useState<Commit | null>(null);
+  // Branch HEAD (not path-scoped): the editor's optimistic-concurrency base.
+  const [branchHeadSha, setBranchHeadSha] = useState<string | undefined>(undefined);
   const [pullRequests, setPullRequests] = useState<PullRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -133,6 +137,9 @@ export const RepoView: React.FC<{ user?: User | null }> = ({ user = null }) => {
       api.getCommits(repoPath, currentBranch, 1, 1, currentPath || undefined)
         .then(res => { if (alive) setLatestCommit(res.commits[0] || null); })
         .catch(() => { if (alive) setLatestCommit(null); });
+      api.getCommits(repoPath, currentBranch, 1, 1)
+        .then(res => { if (alive) setBranchHeadSha(res.commits[0]?.sha); })
+        .catch(() => { if (alive) setBranchHeadSha(undefined); });
 
       if (currentNodeType === 'blob') {
         // Fetch Blob
@@ -471,7 +478,7 @@ export const RepoView: React.FC<{ user?: User | null }> = ({ user = null }) => {
               path={editor.path}
               initialContent={editor.content}
               mode={editor.mode}
-              baseSha={latestCommit?.sha}
+              baseSha={branchHeadSha}
               onCancel={() => setEditor(null)}
               onCommitted={({ branch, path }) => {
                 setTreeVersion(n => n + 1);

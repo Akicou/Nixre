@@ -95,8 +95,15 @@ export const AdminView: React.FC = () => {
       </div>
 
       {msg && (
-        <div className="p-3 rounded bg-feedback-success-bg border border-feedback-success-border text-feedback-success-text text-xs flex items-center gap-2">
-          <Check className="w-4 h-4 shrink-0" />
+        <div
+          role={/fail|error|unable|denied/i.test(msg) ? 'alert' : 'status'}
+          className={`p-3 rounded border text-xs flex items-center gap-2 ${
+            /fail|error|unable|denied/i.test(msg)
+              ? 'bg-feedback-error-bg border-feedback-error-border text-feedback-error-text'
+              : 'bg-feedback-success-bg border-feedback-success-border text-feedback-success-text'
+          }`}
+        >
+          {!/fail|error|unable|denied/i.test(msg) && <Check className="w-4 h-4 shrink-0" />}
           <span>{msg}</span>
         </div>
       )}

@@ -246,18 +246,22 @@ export function jobOrder(jobs) {
 /** GitHub-style filter glob: `*` stops at `/`, `**` crosses it, `?` one char. */
 export function globToRegExp(glob) {
   let re = '';
-  const g = String(glob);
+  const raw = String(glob);
+  if (raw.length > 256) throw new WorkflowError('Glob pattern too long (max 256 chars)');
+  // Collapse repeated wildcards (`**/**/**` -> `**`, `***` -> `**`) to avoid ReDoS.
+  const g = raw.replace(/\*{3,}/g, '**').replace(/(?:\*\*\/){2,}/g, '**/');
+  let wildcards = 0;
   for (let i = 0; i < g.length; i++) {
     const c = g[i];
     if (c === '*') {
+      if (++wildcards > 16) throw new WorkflowError('Glob pattern has too many wildcards');
       if (g[i + 1] === '*') {
         re += '.*';
         i++;
         if (g[i + 1] === '/') i++, (re += '(?:/)?');
       } else re += '[^/]*';
     } else if (c === '?') re += '[^/]';
-    else if (c === '+') re += '+';
-    else re += c.replace(/[.^$|()[\]{}\\]/g, '\\$&');
+    else re += c.replace(/[.+^$|()[\]{}\\]/g, '\\$&');
   }
   return new RegExp(`^${re}$`);
 }
@@ -345,7 +349,11 @@ export function expandMatrix(matrix) {
     if (!Array.isArray(v) || v.length === 0) throw new WorkflowError(`matrix.${k} must be a non-empty list`);
   }
   let combos = [{}];
+  const PRE_EXCLUDE_CAP = Math.max(MAX_MATRIX * 4, 256);
   for (const [k, values] of Object.entries(axes)) {
+    if (combos.length * values.length > PRE_EXCLUDE_CAP) {
+      throw new WorkflowError(`Matrix expands to too many combinations (max ${MAX_MATRIX})`);
+    }
     const next = [];
     for (const c of combos) for (const v of values) next.push({ ...c, [k]: v });
     combos = next;
@@ -746,13 +754,34 @@ export function parseKeyValueFile(text) {
   return out;
 }
 
+function assertAllowedWorkflowImage(image, { defaultImage, sandboxImage } = {}) {
+  const s = String(image || '').trim();
+  if (!s || s.length > 256 || !/^[a-z0-9][a-z0-9._/-]*(:[\w.-]+)?(@sha256:[a-f0-9]{64})?$/i.test(s)) {
+    throw new WorkflowError(`Invalid container image '${s}'`);
+  }
+  if (s === defaultImage || s === sandboxImage) return s;
+  // Block local/internal images (deployed tenant apps nixre-app-*, nixre-core,
+  // nixre-ssh, bare hex image IDs, and localhost registries).
+  const lower = s.toLowerCase();
+  if (
+    lower.startsWith('nixre-') ||
+    lower.startsWith('localhost/') ||
+    /^[a-f0-9]{12,64}$/.test(lower)
+  ) {
+    throw new WorkflowError(`Container image '${s}' is not permitted in workflows`);
+  }
+  return s;
+}
+
 /** Image for a job: container.image, a `runs-on` label, or a raw image name. */
 export function imageFor(job, { defaultImage, sandboxImage }) {
-  if (job.container?.image) return job.container.image;
+  if (job.container?.image) return assertAllowedWorkflowImage(job.container.image, { defaultImage, sandboxImage });
   const label = String(job.runsOn || '').trim();
   if (!label || /^(ubuntu|linux|self-hosted|nixre)(-latest|-[\d.]+)?$/i.test(label)) return defaultImage;
   if (label === 'nixre-sandbox') return sandboxImage;
   // Anything that looks like an image reference is used as one.
-  if (/^[a-z0-9][a-z0-9._/-]*(:[\w.-]+)?(@sha256:[a-f0-9]{64})?$/i.test(label)) return label;
+  if (/^[a-z0-9][a-z0-9._/-]*(:[\w.-]+)?(@sha256:[a-f0-9]{64})?$/i.test(label)) {
+    return assertAllowedWorkflowImage(label, { defaultImage, sandboxImage });
+  }
   throw new WorkflowError(`runs-on '${label}' is not a known label or image`);
 }

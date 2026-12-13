@@ -62,7 +62,7 @@ export function timingSafeEqual(a, b) {
 
 // Resolves an Authorization: Bearer token to { user, kind: 'session' | 'pat' }.
 // Returns null when the token is unknown/expired or the user is blocked.
-export async function resolveBearer(pool, token) {
+export async function resolveBearer(pool, token, { allowScope = null } = {}) {
   if (!token || typeof token !== 'string') return null;
 
   // Both lookups are by hash, so a token is never compared against a stored
@@ -99,6 +99,9 @@ export async function resolveBearer(pool, token) {
     const row = pat.rows[0];
     if (row.blocked) return null;
     if (Number(row.expires_at) < Date.now()) return null;
+    // Scoped tokens (e.g. git_push:<space>/<repo> minted for AI sandboxes)
+    // are rejected on all API routes unless the caller explicitly allows that scope.
+    if (row.scope && row.scope !== allowScope) return null;
     return { kind: 'pat', user: rowToUser(row) };
   }
 

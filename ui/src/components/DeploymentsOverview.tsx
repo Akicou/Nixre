@@ -75,9 +75,8 @@ export const DeploymentsOverview: React.FC = () => {
         {services.slice(0, TOP).map(svc => {
           const strip = strips[svc.id];
           return (
-            <Link
+            <div
               key={svc.id}
-              to={svc.space && svc.repo_uid ? `/${svc.space}/${svc.repo_uid}?deploys=1` : '#'}
               className="flex items-center gap-4 px-4 py-2.5 hover:bg-surface-subtle/50 transition"
             >
               <span
@@ -86,10 +85,14 @@ export const DeploymentsOverview: React.FC = () => {
                 }`}
                 title={svc.alert ? 'last deploy failed' : svc.live ? 'serving traffic' : 'not serving'}
               />
-              <span className="font-mono text-xs text-txt-primary w-32 truncate">{svc.name}</span>
+              <Link
+                to={svc.space && svc.repo_uid ? `/${svc.space}/${svc.repo_uid}?deploys=1` : '#'}
+                className="font-mono text-xs text-txt-primary hover:text-txt-brand hover:underline w-32 truncate"
+              >
+                {svc.name}
+              </Link>
               <Link
                 to={`/${svc.space}/${svc.repo_uid}`}
-                onClick={e => e.stopPropagation()}
                 className="font-mono text-[11px] text-txt-brand hover:underline w-48 truncate shrink-0"
               >
                 {svc.space}/{svc.repo_uid}
@@ -102,7 +105,7 @@ export const DeploymentsOverview: React.FC = () => {
               <span className="font-mono text-[11px] text-txt-tertiary ml-auto shrink-0 hidden sm:inline">
                 {svc.current?.short_sha || '—'}
               </span>
-            </Link>
+            </div>
           );
         })}
       </div>

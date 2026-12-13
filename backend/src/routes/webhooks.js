@@ -45,13 +45,17 @@ export function webhookRoutes(pool, authenticate) {
   }
 
   // GET /repos/{space}/{repo}/+/webhooks
-  // Requires read access: webhook URLs are internal routing information and
-  // were previously readable by any authenticated user on any repo.
+  // Requires write access: webhook URLs frequently embed secrets (Slack/Discord
+  // tokens) and internal routing information.
   api.get('/repos/:space/:repo/\\+/webhooks', auth, async (req, res) => {
     const repo = await loadRepo(req, res);
     if (!repo) return;
     if (!(await canRead(pool, repo, req.auth.user))) {
       res.status(404).json({ message: 'Repository not found' });
+      return;
+    }
+    if (!(await canWrite(pool, repo.space_uid, req.auth.user))) {
+      res.status(403).json({ message: 'No write access' });
       return;
     }
     const { rows } = await pool.query(
@@ -107,25 +111,43 @@ export function webhookRoutes(pool, authenticate) {
   api.delete('/repos/:space/:repo/\\+/webhooks/:id', auth, async (req, res) => {
     const repo = await loadRepo(req, res);
     if (!repo) return;
+    if (!(await canRead(pool, repo, req.auth.user))) {
+      res.status(404).json({ message: 'Repository not found' });
+      return;
+    }
     if (!(await canWrite(pool, repo.space_uid, req.auth.user))) {
       res.status(403).json({ message: 'No write access' });
       return;
     }
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ message: 'Invalid webhook id' });
+      return;
+    }
     await pool.query('DELETE FROM repo_webhooks WHERE id = $1 AND repo_id = $2', [
-      Number(req.params.id),
+      id,
       repo.id,
     ]);
     res.json({ ok: true });
   });
 
   // GET /repos/{space}/{repo}/+/webhooks/{id}/deliveries
-  // Requires read access — delivery history reveals webhook endpoints and
-  // whether they are reachable.
+  // Requires write access — delivery history reveals webhook endpoints and
+  // internal network diagnostics.
   api.get('/repos/:space/:repo/\\+/webhooks/:id/deliveries', auth, async (req, res) => {
     const repo = await loadRepo(req, res);
     if (!repo) return;
     if (!(await canRead(pool, repo, req.auth.user))) {
       res.status(404).json({ message: 'Repository not found' });
+      return;
+    }
+    if (!(await canWrite(pool, repo.space_uid, req.auth.user))) {
+      res.status(403).json({ message: 'No write access' });
+      return;
+    }
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ message: 'Invalid webhook id' });
       return;
     }
     const { rows } = await pool.query(
@@ -134,7 +156,7 @@ export function webhookRoutes(pool, authenticate) {
        JOIN repo_webhooks w ON w.id = d.webhook_id
        WHERE w.repo_id = $1 AND w.id = $2
        ORDER BY d.created DESC LIMIT 50`,
-      [repo.id, Number(req.params.id)],
+      [repo.id, id],
     );
     res.json(rows.map(r => ({
       id: Number(r.id),

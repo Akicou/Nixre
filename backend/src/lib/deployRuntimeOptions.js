@@ -281,6 +281,14 @@ function normalizeNetworkMode(value, flags) {
         'NIXRE_DEPLOY_ALLOW_HOST_NETWORK=true',
     );
   }
+  if (v.startsWith('container:')) {
+    const target = v.slice('container:'.length);
+    if (/^nixre-/i.test(target) || !flags.admin || !flags.allowHostNetwork) {
+      throw new Error(
+        "runtime options: network_mode 'container:*' is forbidden for nixre-* containers and requires NIXRE_DEPLOY_ALLOW_HOST_NETWORK=true",
+      );
+    }
+  }
   return v;
 }
 

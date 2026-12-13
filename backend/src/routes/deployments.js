@@ -47,6 +47,15 @@ const MAX_DOMAINS_PER_SERVICE = 20;
 // reserve unbounded host resources.
 const MAX_SERVICES_PER_REPO = Number(process.env.DEPLOY_MAX_SERVICES_PER_REPO || 20);
 
+// Strict integer query/path param: returns the default when absent and the
+// clamped value otherwise; NaN/floats never reach Postgres.
+function intParam(v, dflt, min, max) {
+  if (v === undefined || v === null || v === '') return dflt;
+  const n = Number(v);
+  if (!Number.isInteger(n)) return dflt;
+  return Math.min(max, Math.max(min, n));
+}
+
 export function deploymentRoutes(pool, authenticate) {
   const api = express.Router();
   const auth = authenticate(true);
@@ -396,7 +405,12 @@ export function deploymentRoutes(pool, authenticate) {
     for (const key of Object.keys(body)) {
       if (!SERVICE_PATCHABLE.has(key)) continue;
       let value = body[key];
-      if (key === 'root_dir') value = normalizeRootDir(value);
+      if (key === 'root_dir') {
+        try { value = normalizeRootDir(value); } catch {
+          res.status(400).json({ message: 'root_dir may not traverse upwards' });
+          return;
+        }
+      }
       // Renames must stay slug-safe DNS labels, exactly like creation does.
       if (key === 'name') value = sanitizeServiceName(value);
       if (key === 'container_port') {
@@ -406,10 +420,39 @@ export function deploymentRoutes(pool, authenticate) {
           return;
         }
       }
-      if (key === 'memory_bytes') value = Math.max(32 * 1024 * 1024, Number(value));
-      if (key === 'cpu_nano_cpus') value = Math.max(1e8, Number(value));
+      if (key === 'memory_bytes') {
+        const maxMem = (Number(process.env.DEPLOY_MAX_MEMORY_MB) || 4096) * 1024 * 1024;
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0) {
+          res.status(400).json({ message: 'memory_bytes must be a positive number' });
+          return;
+        }
+        value = Math.min(maxMem, Math.max(32 * 1024 * 1024, Math.trunc(n)));
+      }
+      if (key === 'cpu_nano_cpus') {
+        const maxCpu = (Number(process.env.DEPLOY_MAX_CPU_CORES) || 4) * 1e9;
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0) {
+          res.status(400).json({ message: 'cpu_nano_cpus must be a positive number' });
+          return;
+        }
+        value = Math.min(maxCpu, Math.max(1e8, Math.trunc(n)));
+      }
+      if (['success_retention_hours', 'failure_retention_hours'].includes(key)) {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 1 || n > 8760) {
+          res.status(400).json({ message: `${key} must be an integer between 1 and 8760` });
+          return;
+        }
+        value = n;
+      }
       if (['preserve_status_min'].includes(key)) {
-        value = Math.min(600, Math.max(100, Number(value)));
+        const n = Number(value);
+        if (!Number.isInteger(n)) {
+          res.status(400).json({ message: 'preserve_status_min must be an integer' });
+          return;
+        }
+        value = Math.min(600, Math.max(100, n));
       }
       if (key === 'runtime_options') {
         // Full replace when an object is provided; explicit null restores the
@@ -664,7 +707,7 @@ export function deploymentRoutes(pool, authenticate) {
   api.get('/repos/:space/:repo/\\+/deployments/services/:id/deployments', auth, guard(async (req, res) => {
     const ctx = await loadService(req, res);
     if (!ctx) return;
-    const limit = Math.min(100, Number(req.query.limit || 30));
+    const limit = intParam(req.query.limit, 30, 1, 100);
     const { rows } = await pool.query(
       `SELECT id, ref, sha, message, trigger_kind, status, error, started, finished, duration_ms
        FROM deployments WHERE service_id = $1 ORDER BY started DESC LIMIT $2`,
@@ -877,6 +920,7 @@ export function deploymentRoutes(pool, authenticate) {
     const ctx = await loadService(req, res);
     if (!ctx) return;
     const serviceId = ctx.service.id;
+    const sseWriter = await canWrite(ctx.repo.space_uid, req.auth.user);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -887,6 +931,8 @@ export function deploymentRoutes(pool, authenticate) {
 
     const { subscribe } = await import('../lib/deployBus.js');
     const unsubscribe = subscribe(serviceId, evt => {
+      // Build/release logs routinely echo secrets: writers only.
+      if (!sseWriter && evt && evt.type === 'log') return;
       try {
         res.write(`data: ${JSON.stringify(evt)}\n\n`);
       } catch {
@@ -916,8 +962,8 @@ export function deploymentRoutes(pool, authenticate) {
     const ctx = await loadService(req, res);
     if (!ctx) return;
     const serviceId = ctx.service.id;
-    const limit = Math.min(1000, Math.max(1, Number(req.query.limit || 200)));
-    const minStatus = req.query.min_status ? Number(req.query.min_status) : null;
+    const limit = intParam(req.query.limit, 200, 1, 1000);
+    const minStatus = req.query.min_status ? intParam(req.query.min_status, null, 0, 999) : null;
     const cls = ['2xx', '3xx', '4xx', '5xx'].includes(String(req.query.class))
       ? String(req.query.class)
       : null;
@@ -930,7 +976,7 @@ export function deploymentRoutes(pool, authenticate) {
       where.push(`(status_code >= $${params.length} OR status_code IS NULL)`);
     }
     if (cls) {
-      params.push(Number(cls[0]), Number(cls[0]) + 99);
+      params.push(Number(cls[0]) * 100, Number(cls[0]) * 100 + 99);
       where.push(`status_code BETWEEN $${params.length - 1} AND $${params.length}`);
     }
     if (q) {
@@ -1273,7 +1319,7 @@ export function deploymentRoutes(pool, authenticate) {
     if (!ctx) return;
     const { rows } = await pool.query(
       'SELECT id, domain, verified, verify_token FROM deploy_domains WHERE id = $1 AND service_id = $2',
-      [Number(req.params.domainId), ctx.service.id],
+      [intParam(req.params.domainId, -1, -1, Number.MAX_SAFE_INTEGER), ctx.service.id],
     );
     const row = rows[0];
     if (!row) {
@@ -1336,7 +1382,7 @@ export function deploymentRoutes(pool, authenticate) {
     }
     const { rows } = await pool.query(
       'SELECT id, kind, domain, verified, verify_token, cf_zone_id, cf_record_id FROM deploy_domains WHERE id = $1 AND service_id = $2',
-      [Number(req.params.domainId), ctx.service.id],
+      [intParam(req.params.domainId, -1, -1, Number.MAX_SAFE_INTEGER), ctx.service.id],
     );
     const row = rows[0];
     if (!row) {
@@ -1367,7 +1413,7 @@ export function deploymentRoutes(pool, authenticate) {
     if (!ctx) return;
     const { rows } = await pool.query(
       'SELECT id, kind, domain, cf_zone_id, cf_record_id FROM deploy_domains WHERE id = $1 AND service_id = $2',
-      [Number(req.params.domainId), ctx.service.id],
+      [intParam(req.params.domainId, -1, -1, Number.MAX_SAFE_INTEGER), ctx.service.id],
     );
     const row = rows[0];
     if (!row) {
@@ -1375,14 +1421,14 @@ export function deploymentRoutes(pool, authenticate) {
       return;
     }
     await pool.query('DELETE FROM deploy_domains WHERE id = $1 AND service_id = $2', [
-      Number(req.params.domainId),
+      intParam(req.params.domainId, -1, -1, Number.MAX_SAFE_INTEGER),
       ctx.service.id,
     ]);
     await proxyInvalidate();
-    // Clean up the Cloudflare record we created. Best effort — the row is
-    // already gone, so a failed delete only surfaces as a warning field.
+    // Only instance admins may delete operator Cloudflare DNS records, and
+    // adopted pre-existing records (cf_created_by_nixre === false) are never deleted.
     let dns = { removed: false };
-    if (row.cf_zone_id && row.cf_record_id) {
+    if (req.auth.user.admin && row.cf_zone_id && row.cf_record_id && row.cf_created_by_nixre !== false) {
       try {
         await deleteDnsRecord(row.cf_zone_id, row.cf_record_id);
         dns = { removed: true };
@@ -1527,7 +1573,7 @@ export function deploymentRoutes(pool, authenticate) {
        JOIN repos r ON r.id = s.repo_id
        JOIN spaces sp ON sp.uid = r.space_uid
        WHERE ${visibility}`,
-      [user.uid],
+      user.admin ? [] : [user.uid],
     );
 
     const ids = services.map(s => s.id);

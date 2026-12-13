@@ -210,8 +210,13 @@ export function actionsRoutes(pool, authenticate, deps = {}) {
     if (!repo) return;
     const run = await loadRun(req, res, repo);
     if (!run) return;
+    const jobId = Number(req.params.jobId);
+    if (!Number.isInteger(jobId) || jobId <= 0) {
+      res.status(400).json({ message: 'Invalid job id' });
+      return;
+    }
     const { store } = await getRuntime();
-    const job = await store.getJob(Number(req.params.jobId));
+    const job = await store.getJob(jobId);
     if (!job || Number(job.run_id) !== Number(run.id)) {
       res.status(404).json({ message: 'Job not found' });
       return;
@@ -233,20 +238,28 @@ export function actionsRoutes(pool, authenticate, deps = {}) {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    const send = evt => res.write(`data: ${JSON.stringify(evt)}\n\n`);
+    const send = evt => {
+      if (!res.writableEnded) res.write(`data: ${JSON.stringify(evt)}\n\n`);
+    };
     send({ type: 'hello', runId: Number(run.id) });
-    const unsubscribe = engine.subscribe(Number(run.id), send);
     // A run this process is not executing (finished, or from before a
-    // restart) will produce no more events.
-    if (!engine.isActive(run.id)) send({ type: 'end' });
+    // restart) will produce no more events — end immediately instead of
+    // keeping the socket and heartbeat open forever.
+    if (!engine.isActive(run.id)) {
+      send({ type: 'end' });
+      res.end();
+      return;
+    }
+    const unsubscribe = engine.subscribe(Number(run.id), send);
     const heartbeat = setInterval(() => {
+      if (res.writableEnded) return;
       try {
         res.write(': heartbeat\n\n');
       } catch {
         /* closed */
       }
     }, 15_000);
-    req.on('close', () => {
+    res.on('close', () => {
       clearInterval(heartbeat);
       unsubscribe();
     });
@@ -388,7 +401,13 @@ export function actionsRoutes(pool, authenticate, deps = {}) {
     }
     const { store } = await getRuntime();
     const context = String(req.body?.context || 'default').slice(0, 255);
-    await store.setStatus(repo.id, sha, context, state, String(req.body?.description || ''), String(req.body?.target_url || ''));
+    const targetUrl = String(req.body?.target_url || '').trim();
+    // Only http(s) or same-origin absolute paths: a `javascript:` URL would be stored XSS.
+    if (targetUrl && !/^https?:\/\/\S+$/i.test(targetUrl) && !/^\/(?!\/)\S*$/.test(targetUrl)) {
+      res.status(400).json({ message: 'target_url must be an http(s) URL or an absolute path' });
+      return;
+    }
+    await store.setStatus(repo.id, sha, context, state, String(req.body?.description || ''), targetUrl);
     res.status(201).json({ sha, context, state });
   }));
 

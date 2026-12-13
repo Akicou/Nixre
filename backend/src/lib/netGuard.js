@@ -71,6 +71,8 @@ async function resolveAddresses(host, signal) {
   try {
     const lookup = dns.lookup(host, { all: true, verbatim: true });
     if (!signal) return await lookup;
+    // Prevent unhandledRejection if lookup rejects after abort wins the race.
+    lookup.catch(() => {});
     return await Promise.race([
       lookup,
       new Promise((_, reject) => {

@@ -209,11 +209,14 @@ At your registrar (Namecheap, Cloudflare, GoDaddy, Porkbun), add an A record:
 
 ```caddyfile
 git.yourdomain.com {
+    handle /api/v1/internal/* {
+        respond 404
+    }
     handle /api/* {
-        reverse_proxy 127.0.0.1:3002
+        reverse_proxy 127.0.0.1:3001
     }
     handle /git/* {
-        reverse_proxy 127.0.0.1:3002
+        reverse_proxy 127.0.0.1:3001
     }
     handle {
         root * /opt/nixre/ui/dist

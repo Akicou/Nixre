@@ -321,6 +321,18 @@ export function aiRoutes(pool, authenticate) {
     let modelCache = row.model_cache;
 
     const endpointChanged = req.body?.baseUrl !== undefined && baseUrl !== row.base_url;
+    let originChanged = false;
+    if (endpointChanged) {
+      try {
+        const oldOrigin = row.base_url ? new URL(row.base_url).origin : null;
+        const newOrigin = baseUrl ? new URL(baseUrl).origin : null;
+        originChanged = Boolean(oldOrigin && newOrigin && oldOrigin !== newOrigin);
+      } catch { originChanged = true; }
+    }
+    if (originChanged && !apiKey && row.api_key_enc) {
+      res.status(400).json({ message: 'Provide a new API key when changing the provider origin' });
+      return;
+    }
     if (apiKey || endpointChanged) {
       const effectiveKey = apiKey ?? (row.api_key_enc ? decryptSecret(row.api_key_enc) : null);
       try {
@@ -437,6 +449,7 @@ export function aiRoutes(pool, authenticate) {
     res.json({
       ...p,
       model: p.defaultModel,
+      reasoningLevel: p.reasoningLevel || 'medium',
       models: p.enabledModels,
       providers: rows.map(rowToProvider),
     });
@@ -801,18 +814,29 @@ export function aiRoutes(pool, authenticate) {
       res.end();
       return;
     }
-    const unsub = subscribe(req.params.conversationId, send);
+    const close = () => {
+      clearInterval(heartbeat);
+      unsub();
+    };
+    const unsub = subscribe(req.params.conversationId, evt => {
+      if (res.writableEnded) return;
+      send(evt);
+      if (evt?.type === 'done') {
+        close();
+        res.end();
+      }
+    });
     const heartbeat = setInterval(() => {
+      if (res.writableEnded) {
+        clearInterval(heartbeat);
+        return;
+      }
       try {
         send({ type: 'heartbeat' });
       } catch {
         clearInterval(heartbeat);
       }
     }, 15_000);
-    const close = () => {
-      clearInterval(heartbeat);
-      unsub();
-    };
     req.on('close', close);
     res.on('close', close);
   });

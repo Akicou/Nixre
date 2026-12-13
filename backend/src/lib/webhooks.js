@@ -84,7 +84,8 @@ export async function sweep(pool) {
   const { rows: due } = await pool.query(
     `SELECT d.*, w.url, w.secret, w.secret_enc FROM webhook_deliveries d
      JOIN repo_webhooks w ON w.id = d.webhook_id
-     WHERE d.next_retry IS NOT NULL AND d.next_retry <= $1
+     WHERE w.active = TRUE AND d.next_retry IS NOT NULL AND d.next_retry <= $1
+     ORDER BY d.next_retry ASC
      LIMIT 25`,
     [Date.now()],
   );
@@ -113,7 +114,7 @@ export async function sweep(pool) {
           },
           body,
         },
-        { timeoutMs: 10_000 },
+        { timeoutMs: 10_000, maxRedirects: 0 },
       );
       statusCode = r.status;
       ok = r.ok;

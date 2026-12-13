@@ -17,7 +17,7 @@ import {
   verifyAssertion,
   originFromRequest,
 } from '../lib/webauthn.js';
-import { isRegistrationClosed, setRegistrationClosed } from '../lib/instanceSettings.js';
+import { isRegistrationClosed, setRegistrationClosed, getDisabledPlugins, setDisabledPlugins } from '../lib/instanceSettings.js';
 import { sanitizeSocials } from '../lib/socials.js';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -167,6 +167,10 @@ export function authRoutes(pool, authenticate) {
       res.status(401).json({ message: 'Unknown passkey' });
       return;
     }
+    if (cred.account_blocked) {
+      res.status(403).json({ message: 'Account is blocked' });
+      return;
+    }
 
     let clientData;
     try {
@@ -192,8 +196,10 @@ export function authRoutes(pool, authenticate) {
         expectedOrigin: origin,
         expectedRpId: rpId,
       });
-      // Replay hygiene: authenticator counters only increase (0 = not tracked).
-      if (signCount > 0 && signCount <= Number(cred.sign_count || 0)) {
+      // Replay hygiene: once an authenticator reports a non-zero counter, it
+      // must strictly advance (and never drop back to 0).
+      const prevCount = Number(cred.sign_count || 0);
+      if ((prevCount > 0 || signCount > 0) && signCount <= prevCount) {
         throw new Error('authenticator counter did not advance');
       }
       void userVerified;
@@ -380,6 +386,26 @@ export function adminRoutes(pool, authenticate) {
     }
     await setRegistrationClosed(closed);
     res.json({ closed: isRegistrationClosed() });
+  });
+
+  // GET /plugins -> { disabled: string[] } — operator-level plugin availability.
+  api.get('/plugins', (_req, res) => {
+    res.json({ disabled: getDisabledPlugins() });
+  });
+
+  // PUT /admin/plugins { disabled: string[] } — admin-only operator toggle.
+  api.put('/admin/plugins', authenticate(true), async (req, res) => {
+    if (!req.auth?.user?.admin) {
+      res.status(403).json({ message: 'Admin access required' });
+      return;
+    }
+    const disabled = req.body?.disabled;
+    if (!Array.isArray(disabled) || !disabled.every(id => typeof id === 'string' && id.length <= 64)) {
+      res.status(400).json({ message: 'disabled (string[]) is required' });
+      return;
+    }
+    await setDisabledPlugins(disabled);
+    res.json({ disabled: getDisabledPlugins() });
   });
 
   return api;

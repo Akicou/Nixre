@@ -28,9 +28,13 @@ if [ -S /var/run/docker.sock ]; then
       exit 1
       ;;
   esac
-  # The GID may already belong to node (1000), root (0), or another group.
-  # su-exec accepts numeric IDs; no named group needs to be created. Keep the
-  # application UID unprivileged while retaining the socket's required group.
+  # Keep primary GID as $DG (matching Docker socket GID and upgrade probes)
+  # while retaining supplemental group 1000 (for /data/update-control): passing
+  # username `node:$DG` makes su-exec call initgroups("node", $DG).
+  if [ "$DG" != "1000" ] && id -u node >/dev/null 2>&1; then
+    addgroup node node 2>/dev/null || true
+    exec su-exec "node:$DG" "$@"
+  fi
   RUN_AS="1000:$DG"
 fi
 

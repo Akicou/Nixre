@@ -41,7 +41,7 @@ function triggerLabel(trigger: string): string {
 // Poll cadence: quick while something is mid-deploy, relaxed otherwise.
 const BUSY_POLL_MS = 3_000;
 const IDLE_POLL_MS = 15_000;
-const isBusy = (svc: DeployService) => ['queued', 'building', 'releasing'].includes(svc.status);
+const isBusy = (svc: DeployService) => ['deploying', 'queued', 'building', 'releasing'].includes(svc.status);
 
 const StatusIcon: React.FC<{ svc: DeployService }> = ({ svc }) => {
   if (svc.alert) return <X className="w-4 h-4 text-red-400 shrink-0" />;
@@ -71,7 +71,7 @@ const statusLine = (svc: DeployService): { text: string; cls: string } => {
 const activityIcon = (status: string): React.ReactNode => {
   if (status === 'live') return <Check className="w-3.5 h-3.5 text-green-500" />;
   if (status === 'failed') return <X className="w-3.5 h-3.5 text-red-400" />;
-  if (['queued', 'building', 'releasing'].includes(status))
+  if (['deploying', 'queued', 'building', 'releasing'].includes(status))
     return <Loader2 className="w-3.5 h-3.5 text-amber-400 animate-spin" />;
   return <CircleDot className="w-3.5 h-3.5 text-txt-tertiary" />;
 };
@@ -238,7 +238,7 @@ const StatusPillDot: React.FC<{ svc: DeployService }> = ({ svc }) => (
         ? 'bg-red-400'
         : svc.current?.status === 'live'
         ? 'bg-green-500'
-        : ['queued', 'building', 'releasing'].includes(svc.status)
+        : ['deploying', 'queued', 'building', 'releasing'].includes(svc.status)
         ? 'bg-amber-400 animate-pulse'
         : 'bg-txt-tertiary/50'
     }`}

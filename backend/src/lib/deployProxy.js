@@ -15,12 +15,130 @@
 
 import http from 'node:http';
 import net from 'node:net';
+import ipaddr from 'ipaddr.js';
 import { resolveRoute } from './deployPure.js';
 import { reservedDomainSet, reservedDomainReason } from './domainVerify.js';
 
 const LOG_FLUSH_MS = 2000;
 const LOG_BUFFER_CAP = 10_000;
 const ROUTE_CACHE_MS = 5000;
+const WS_HEADER_MAX_BYTES = 16_384;
+
+const HOP_BY_HOP_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+function connectionNominatedHeaders(headers) {
+  const nominated = new Set();
+  const raw = headers?.connection;
+  if (!raw) return nominated;
+  const list = Array.isArray(raw) ? raw : [raw];
+  for (const item of list) {
+    for (const token of String(item).split(',')) {
+      const name = token.trim().toLowerCase();
+      if (name) nominated.add(name);
+    }
+  }
+  return nominated;
+}
+
+function stripHopByHop(headers, { keepUpgrade = false } = {}) {
+  const nominated = connectionNominatedHeaders(headers);
+  const out = {};
+  for (const [rawKey, value] of Object.entries(headers || {})) {
+    const key = String(rawKey).toLowerCase();
+    if (keepUpgrade && key === 'upgrade') {
+      out[key] = value;
+      continue;
+    }
+    if (HOP_BY_HOP_HEADERS.has(key) || nominated.has(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+function normalizeRemoteIp(raw) {
+  const ip = String(raw || '').trim();
+  if (!ip) return '';
+  if (ip.startsWith('::ffff:')) {
+    const v4 = ip.slice(7);
+    if (net.isIP(v4) === 4) return v4;
+  }
+  return ip;
+}
+
+function isTrustedProxy(remoteAddress) {
+  const ip = normalizeRemoteIp(remoteAddress);
+  if (!ip || !net.isIP(ip)) return false;
+  let parsed;
+  try {
+    parsed = ipaddr.parse(ip);
+    if (parsed.kind() === 'ipv6' && parsed.isIPv4MappedAddress()) {
+      parsed = parsed.toIPv4Address();
+    }
+  } catch {
+    return false;
+  }
+  const configured = process.env.DEPLOY_TRUSTED_PROXIES;
+  if (configured == null || configured.trim() === '') {
+    return parsed.range() === 'loopback';
+  }
+  const rawList = configured.trim().toLowerCase();
+  if (rawList === 'none' || rawList === 'false') return false;
+  for (const entry of configured.split(',').map(s => s.trim()).filter(Boolean)) {
+    if (entry.toLowerCase() === 'loopback') {
+      if (parsed.range() === 'loopback') return true;
+      continue;
+    }
+    try {
+      if (entry.includes('/')) {
+        const cidr = ipaddr.parseCIDR(entry);
+        if (parsed.kind() === cidr[0].kind() && parsed.match(cidr)) return true;
+      } else {
+        let target = ipaddr.parse(entry);
+        if (target.kind() === 'ipv6' && target.isIPv4MappedAddress()) {
+          target = target.toIPv4Address();
+        }
+        if (parsed.kind() === target.kind() && parsed.toString() === target.toString()) {
+          return true;
+        }
+      }
+    } catch {
+      /* ignore malformed entry */
+    }
+  }
+  return false;
+}
+
+function computeForwardedHeaders(req) {
+  const remote = normalizeRemoteIp(req.socket?.remoteAddress || '');
+  const trusted = isTrustedProxy(remote);
+  const incomingXff = trusted ? String(req.headers['x-forwarded-for'] || '').trim() : '';
+  const xffParts = [];
+  if (incomingXff) {
+    for (const part of incomingXff.split(',')) {
+      const cleaned = part.trim().replace(/[\r\n\0]/g, '');
+      if (cleaned) xffParts.push(cleaned);
+    }
+  }
+  if (remote) xffParts.push(remote.replace(/[\r\n\0]/g, ''));
+  const rawProto = trusted ? String(req.headers['x-forwarded-proto'] || '').trim().toLowerCase() : '';
+  const proto = rawProto === 'https' || rawProto === 'http'
+    ? rawProto
+    : (req.socket?.encrypted ? 'https' : 'http');
+  return {
+    xff: xffParts.join(', '),
+    proto,
+  };
+}
 
 // Pure: builds the routing table consumed by resolveRoute from DB rows.
 export function buildRoutes(domainRows, serviceRows, baseDomain) {
@@ -35,22 +153,30 @@ export function buildRoutes(domainRows, serviceRows, baseDomain) {
     // user gets an explicit "not accepting traffic" page instead of 404.
     routes.push({ host: String(row.domain).toLowerCase(), serviceId: row.service_id });
   }
-  const base = String(baseDomain || '').toLowerCase().replace(/\.$/, '');
+  const base = String(baseDomain || '').toLowerCase().replace(/\.+$/, '');
   if (base) {
+    // Count vanity names across ALL services (including stopped ones) so
+    // stopping one tenant's service can never reassign its vanity hostname to
+    // another tenant.
     const nameCounts = new Map();
     for (const svc of serviceRows || []) {
-      nameCounts.set(svc.name, (nameCounts.get(svc.name) || 0) + 1);
+      const key = String(svc.name || '').toLowerCase();
+      nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
     }
     for (const svc of serviceRows || []) {
-      // Vanity form only when unambiguous among serving services…
-      if (nameCounts.get(svc.name) === 1 && !/^svc-\d+$/i.test(svc.name)) {
-        routes.push({ host: `${String(svc.name).toLowerCase()}.${base}`, serviceId: svc.id });
+      const stopped = svc.desired_state !== undefined && svc.desired_state !== 'running';
+      const undeployed = Object.hasOwn(svc, 'current_deployment_id') && svc.current_deployment_id == null;
+      if (stopped || undeployed) continue;
+      const key = String(svc.name || '').toLowerCase();
+      // Vanity form only when unambiguous across all services…
+      if (nameCounts.get(key) === 1 && !/^svc-\d+$/i.test(key)) {
+        routes.push({ host: `${key}.${base}`, serviceId: svc.id });
       }
       // …and the deterministic id form always exists.
       routes.push({ host: `svc-${svc.id}.${base}`, serviceId: svc.id });
     }
   }
-  return routes.filter(route => !reserved.has(route.host.replace(/\.$/, '')));
+  return routes.filter(route => !reserved.has(route.host.replace(/\.+$/, '')));
 }
 
 export function createDeployProxy({ pool, engine }) {
@@ -58,7 +184,7 @@ export function createDeployProxy({ pool, engine }) {
   const stats = { flushed: 0, dropped: 0 };
   let flushTimer = null;
 
-  const baseDomain = process.env.DEPLOY_BASE_DOMAIN || '';
+  const getBaseDomain = () => process.env.DEPLOY_BASE_DOMAIN || '';
 
   let cachedAt = 0;
   let cachedRoutes = [];
@@ -73,11 +199,10 @@ export function createDeployProxy({ pool, engine }) {
            JOIN deploy_services s ON s.id = d.service_id`,
         ),
         pool.query(
-          `SELECT id, name FROM deploy_services
-           WHERE desired_state = 'running' AND current_deployment_id IS NOT NULL`,
+          `SELECT id, name, desired_state, current_deployment_id FROM deploy_services`,
         ),
       ]);
-      cachedRoutes = buildRoutes(domains, services, baseDomain);
+      cachedRoutes = buildRoutes(domains, services, getBaseDomain());
       cachedAt = nowMs;
     } catch (err) {
       // Fail OPEN, not closed. A transient database error used to wipe the
@@ -168,7 +293,7 @@ export function createDeployProxy({ pool, engine }) {
 
   async function routeHost(hostHeader) {
     const routes = await refreshRoutes();
-    const host = String(hostHeader || '').trim().toLowerCase().replace(/:\d+$/, '');
+    const host = String(hostHeader || '').trim().toLowerCase().replace(/:\d+$/, '').replace(/\.+$/, '');
     const serviceId = resolveRoute(host, routes);
     if (serviceId == null) return { matched: false, serviceId: null, target: null };
     const target = await engine.findServiceTarget(serviceId);
@@ -190,6 +315,7 @@ export function createDeployProxy({ pool, engine }) {
     });
 
     if (!routed.matched) {
+      const baseDomain = getBaseDomain();
       page(
         res,
         404,
@@ -219,14 +345,18 @@ export function createDeployProxy({ pool, engine }) {
   function pipeToContainer(req, res, routed) {
     const { target } = routed;
     return new Promise(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
       const originalHost = req.headers.host || '';
-      const headers = { ...req.headers };
-      delete headers.connection;
-      headers['x-forwarded-for'] = `${req.headers['x-forwarded-for'] || ''} ${
-        req.socket.remoteAddress || ''
-      }`.trim();
-      headers['x-forwarded-proto'] =
-        req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http');
+      const headers = stripHopByHop(req.headers);
+      const { xff, proto } = computeForwardedHeaders(req);
+      if (xff) headers['x-forwarded-for'] = xff;
+      else delete headers['x-forwarded-for'];
+      headers['x-forwarded-proto'] = proto;
       headers['x-forwarded-host'] = originalHost;
       headers.host = originalHost;
 
@@ -246,22 +376,26 @@ export function createDeployProxy({ pool, engine }) {
       );
       upstream.on('error', () => {
         page(res, 502, 'Upstream error', 'The app container dropped the connection.');
-        resolve();
+        done();
       });
-      const up = upstream.endWithBody ?? null;
-      void up;
       upstream.on('response', ures => {
-        res.writeHead(ures.statusCode || 502, ures.headers);
+        const resHeaders = stripHopByHop(ures.headers);
+        res.writeHead(ures.statusCode || 502, resHeaders);
         ures.pipe(res);
-        ures.on('end', () => resolve());
+        ures.on('end', done);
+        ures.on('close', done);
         ures.on('error', () => {
           res.destroy();
-          resolve();
+          done();
         });
+      });
+      res.on('close', () => {
+        if (!res.writableFinished) upstream.destroy();
+        done();
       });
       req.on('error', () => {
         upstream.destroy();
-        resolve();
+        done();
       });
       req.pipe(upstream);
     });
@@ -269,28 +403,28 @@ export function createDeployProxy({ pool, engine }) {
 
   /**
    * Flatten request headers into safe `Name: value` strings.
-   * Hop-by-hop headers are dropped (they describe our connection, not the
-   * upstream one) and anything containing CR/LF — i.e. a header-injection
-   * attempt — is discarded rather than escaped.
+   * Hop-by-hop and Connection-nominated headers are dropped (they describe our
+   * connection, not the upstream one) and anything containing CR/LF — i.e. a
+   * header-injection attempt — is discarded rather than escaped.
    */
   function safeHeaderLines(headers) {
     // Only headers that describe OUR hop, or that we set ourselves below.
     // `upgrade` and `sec-websocket-*` are deliberately forwarded — a WebSocket
     // proxy that drops them does not proxy WebSockets.
-    const hopByHop = new Set([
-      'connection',
-      'keep-alive',
-      'proxy-connection',
-      'transfer-encoding',
-      'proxy-authenticate',
-      'proxy-authorization',
-      'te',
-      'trailer',
+    const nominated = connectionNominatedHeaders(headers);
+    const skip = new Set([
+      ...HOP_BY_HOP_HEADERS,
+      ...nominated,
+      'x-forwarded-for',
+      'x-forwarded-proto',
+      'x-forwarded-host',
+      'content-length',
     ]);
+    skip.delete('upgrade');
     const out = [];
     for (const [rawKey, rawValue] of Object.entries(headers || {})) {
       const key = String(rawKey).toLowerCase();
-      if (hopByHop.has(key)) continue;
+      if (skip.has(key)) continue;
       if (!/^[a-z0-9-]+$/.test(key)) continue;
       const values = Array.isArray(rawValue) ? rawValue : [rawValue];
       for (const v of values) {
@@ -310,8 +444,20 @@ export function createDeployProxy({ pool, engine }) {
     });
   });
 
-  // Best-effort WebSocket pass-through for apps that need it.
+  // Strict WebSocket pass-through for apps that need it.
   server.on('upgrade', (req, socket, head) => {
+    const upgradeHeader = String(req.headers.upgrade || '').trim().toLowerCase();
+    const method = String(req.method || '').toUpperCase();
+    const badUrl = !req.url || /[\r\n\0]/.test(req.url);
+    const hasBodyHeaders =
+      req.headers['content-length'] !== undefined ||
+      req.headers['transfer-encoding'] !== undefined;
+    if (method !== 'GET' || upgradeHeader !== 'websocket' || badUrl || hasBodyHeaders) {
+      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
     let upstream;
     const timer = setTimeout(() => {
       upstream?.destroy(new Error('WebSocket upstream connect timed out'));
@@ -328,22 +474,72 @@ export function createDeployProxy({ pool, engine }) {
         socket.destroy();
         return;
       }
+      const { xff, proto } = computeForwardedHeaders(req);
+      const originalHost = String(req.headers.host || '').replace(/[\r\n\0]/g, '');
+      const wsIdleMs = Number(process.env.DEPLOY_WS_IDLE_TIMEOUT_MS || 300_000);
+
       upstream = net.connect(routed.target.port, routed.target.ip, () => {
         const lines = [
-          `${req.method} ${req.url} HTTP/1.1`,
-          // Rebuilt header block. Previously every client header was splatted
-          // straight into a raw request line, so an array-valued header or an
-          // embedded CR/LF let the client inject extra headers or entire
-          // requests into the upstream stream. Each value is now flattened and
-          // checked.
+          `GET ${req.url} HTTP/1.1`,
           ...safeHeaderLines(req.headers),
-          `x-forwarded-for: ${(req.socket.remoteAddress || '').replace(/[\r\n]/g, '')}`,
+          ...(xff ? [`x-forwarded-for: ${xff}`] : []),
+          `x-forwarded-proto: ${proto}`,
+          ...(originalHost ? [`x-forwarded-host: ${originalHost}`] : []),
           'connection: Upgrade',
           '',
         ];
         upstream.write(lines.join('\r\n') + '\r\n');
         if (head?.length) upstream.write(head);
-        socket.pipe(upstream).pipe(socket);
+
+        // Inspect upstream HTTP status line BEFORE establishing a bidirectional
+        // tunnel. Only 101 Switching Protocols may transition to raw WS piping.
+        let headerBuf = Buffer.alloc(0);
+        const onHandshakeData = chunk => {
+          headerBuf = Buffer.concat([headerBuf, chunk]);
+          const endIdx = headerBuf.indexOf('\r\n\r\n');
+          if (endIdx === -1) {
+            if (headerBuf.length > WS_HEADER_MAX_BYTES) {
+              upstream.off('data', onHandshakeData);
+              upstream.destroy();
+              socket.write('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+              socket.destroy();
+            }
+            return;
+          }
+          upstream.off('data', onHandshakeData);
+          const headText = headerBuf.subarray(0, endIdx).toString('latin1');
+          const statusLine = headText.split('\r\n', 1)[0] || '';
+          const match = /^HTTP\/1\.[01]\s+(\d{3})\b/.exec(statusLine);
+          const statusCode = match ? Number(match[1]) : 0;
+          if (statusCode !== 101) {
+            // Non-101 response: forward upstream response one-way and close
+            // without ever piping client bytes into the upstream socket.
+            if (match) {
+              socket.write(headerBuf);
+              upstream.pipe(socket);
+              upstream.once('end', () => socket.end());
+            } else {
+              socket.write('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+              socket.destroy();
+              upstream.destroy();
+            }
+            return;
+          }
+          socket.write(headerBuf);
+          if (wsIdleMs > 0) {
+            socket.setTimeout(wsIdleMs, () => {
+              upstream?.destroy();
+              socket.destroy();
+            });
+            upstream.setTimeout(wsIdleMs, () => {
+              upstream?.destroy();
+              socket.destroy();
+            });
+          }
+          socket.pipe(upstream);
+          upstream.pipe(socket);
+        };
+        upstream.on('data', onHandshakeData);
       });
       // Connect failures happen BEFORE the connect callback. Always install
       // handlers immediately, including while a client is still handshaking.

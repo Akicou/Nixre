@@ -45,10 +45,10 @@ export const ComposerMic: React.FC<ComposerMicProps> = ({ onTranscript, round })
     aliveRef.current = true;
     try {
       void api.getStt()
-        .then(setStt)
-        .catch(() => setStt({ configured: false, base_url: null, model: null }));
+        .then(res => { if (aliveRef.current) setStt(res); })
+        .catch(() => { if (aliveRef.current) setStt({ configured: false, base_url: null, model: null }); });
     } catch {
-      setStt({ configured: false, base_url: null, model: null });
+      if (aliveRef.current) setStt({ configured: false, base_url: null, model: null });
     }
     return () => {
       aliveRef.current = false;
@@ -60,7 +60,12 @@ export const ComposerMic: React.FC<ComposerMicProps> = ({ onTranscript, round })
 
   const stopHardware = () => {
     cancelAnimationFrame(rafRef.current);
-    recRef.current?.state === 'recording' && recRef.current.stop();
+    if (recRef.current) {
+      // Detach onstop before stopping so unmounting mid-recording never
+      // uploads aborted audio to transcribeAudio().
+      recRef.current.onstop = null;
+      if (recRef.current.state === 'recording') recRef.current.stop();
+    }
     recRef.current = null;
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
@@ -114,6 +119,10 @@ export const ComposerMic: React.FC<ComposerMicProps> = ({ onTranscript, round })
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!aliveRef.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const rec = new MediaRecorder(stream);
       chunksRef.current = [];

@@ -1,22 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { Dashboard } from './pages/Dashboard';
-import { SpaceView } from './pages/SpaceView';
 import { RepoView } from './pages/RepoView';
 import { NewRepo } from './pages/NewRepo';
 import { NewSpace } from './pages/NewSpace';
-import { Settings } from './pages/Settings';
-import { AdminView } from './pages/AdminView';
-import { Plugins } from './pages/Plugins';
-import { AgentWorkspace } from './pages/AgentWorkspace';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { api, User } from './lib/api';
 import { migrateLegacyLocalStorage } from './lib/syncApi';
 import { BrandMark } from './components/BrandMark';
 import { UpdateProgressPage } from './components/InstanceUpdates';
+
+const SpaceView = lazy(() => import('./pages/SpaceView').then(m => ({ default: m.SpaceView })));
+const Settings = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })));
+const AdminView = lazy(() => import('./pages/AdminView').then(m => ({ default: m.AdminView })));
+const Plugins = lazy(() => import('./pages/Plugins').then(m => ({ default: m.Plugins })));
+const AgentWorkspace = lazy(() => import('./pages/AgentWorkspace').then(m => ({ default: m.AgentWorkspace })));
 
 
 /** The per-repo assistant page was folded into the agent workspace. Old links land there, scoped to the same repo. */
@@ -87,6 +88,7 @@ const AppShell: React.FC<{
             away from a broken view resets the boundary instead of staying
             stuck on the error card. */}
         <ErrorBoundary key={location.pathname}>
+        <Suspense fallback={<div className="p-8 text-center font-mono text-xs text-txt-tertiary">Loading…</div>}>
         <Routes>
           {/* Guests get the same page as a public explore view: public namespaces and repos only. */}
           <Route path="/" element={<Dashboard user={currentUser} />} />
@@ -105,6 +107,7 @@ const AppShell: React.FC<{
           <Route path="/:space/:repo" element={<RepoView user={currentUser} />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
+        </Suspense>
         </ErrorBoundary>
       </main>
 

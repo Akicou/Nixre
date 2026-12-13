@@ -113,7 +113,8 @@ function relativeAge(ts: number): string {
   return `${Math.floor(s / (86400 * 30))}mo`;
 }
 
-function effortBadge(r: string): string {
+function effortBadge(level?: string | null): string {
+  const r = level || 'medium';
   if (r === 'none') return '—';
   return r.charAt(0).toUpperCase() + r.slice(1);
 }
@@ -266,6 +267,9 @@ export const AgentWorkspace: React.FC = () => {
       setPendingImages([]);
       setAttachmentError('');
       followAbortRef.current?.abort();
+      setStreaming(false);
+      streamingRef.current = false;
+      setRunError('');
       setSearchParams(path ? { repo: path } : {});
       setCurrentId(null);
       currentIdRef.current = null;
@@ -461,11 +465,9 @@ export const AgentWorkspace: React.FC = () => {
       refreshSessions();
       return;
     }
-    setMessages(prev => {
-      const next = applyEvent(messagesRef.current, ev as EngineEvent);
-      messagesRef.current = next;
-      return next;
-    });
+    const next = applyEvent(messagesRef.current, ev as EngineEvent);
+    messagesRef.current = next;
+    setMessages(next);
   }, [refreshSessions]);
 
   const attachFollow = useCallback((id: string) => {

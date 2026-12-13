@@ -178,10 +178,10 @@ function assertRepo(space, repo) {
 // traversal or drive tricks before they ever touch git.
 function assertSafePath(p) {
   const s = String(p || '');
-  if (!s || s.length > 512) throw new Error('Invalid path');
+  if (!s || s.length > 512 || /[\x00-\x1f\x7f\\]/.test(s)) throw new Error('Invalid path');
   if (s.startsWith('/') || /^[a-zA-Z]:/.test(s)) throw new Error('Invalid path');
   for (const seg of s.split('/')) {
-    if (seg === '' || seg === '.' || seg === '..') throw new Error('Invalid path');
+    if (seg === '' || seg === '.' || seg === '..' || seg.toLowerCase() === '.git') throw new Error('Invalid path');
   }
   return s;
 }
@@ -199,11 +199,14 @@ async function git(dir, args, opts = {}) {
 
 // One glob per line (from the repo access profile). `*` matches within a
 // segment, `**` crosses `/`, `?` matches a single non-slash char.
-function globToRegex(glob) {
+function globToRegex(rawGlob) {
+  const glob = String(rawGlob || '').slice(0, 256).replace(/\*{3,}/g, '**').replace(/(?:\*\*\/){2,}/g, '**/');
   let re = '';
+  let wildcards = 0;
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
     if (c === '*') {
+      if (++wildcards > 16) break;
       if (glob[i + 1] === '*') {
         re += '.*';
         i++;
@@ -638,11 +641,12 @@ export async function executeTool(tool, space, repo, args, permissions = {}, con
   }
   if (tool === 'run_command') {
     // Missing keys (no saved repo profile) default on — same as the UI toggles.
+    // Disabling 'Run shell commands' must strictly block arbitrary run_command
+    // even when 'Run tests' (verify_project) remains enabled.
     const bash = permissions.canRunBash !== false;
-    const tests = permissions.canRunTests !== false;
-    if (!bash && !tests) {
+    if (!bash) {
       throw new Error(
-        "run_command requires the 'Run shell commands' or 'Run tests' permission for this repo (Assistant → repo settings).",
+        "run_command requires the 'Run shell commands' permission for this repo (Assistant → repo settings).",
       );
     }
   }

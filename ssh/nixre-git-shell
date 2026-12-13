@@ -40,42 +40,49 @@ case "$VERB" in
     ;;
 esac
 
+case "$ARG" in
+  */*) ;;
+  *)
+    echo "nixre: expected space/repo" >&2
+    exit 1
+    ;;
+esac
 SPACE="${ARG%%/*}"
 REPO="${ARG#*/}"
-if [ -z "$SPACE" ] || [ -z "$REPO" ] || [ "$SPACE" = "$REPO" ]; then
+if [ -z "$SPACE" ] || [ -z "$REPO" ]; then
   echo "nixre: expected space/repo" >&2
   exit 1
 fi
 
-# Both segments are interpolated into a `git shell -c` command line and into
-# the access-check URL, so constrain them to the same charset the forge API
-# enforces for space and repo names. Without this, SSH_ORIGINAL_COMMAND is an
-# attacker-controlled string that reaches a shell and a curl URL: path
-# traversal ("../../"), a stray quote, or a stray metacharacter all end up
-# inside the command git shell executes.
+# Reject newlines/control chars explicitly (line-oriented grep would pass if any line matched).
+case "$SPACE$REPO" in
+  *"
+"*|*"	"*)
+    echo "nixre: invalid repository path" >&2
+    exit 1
+    ;;
+esac
 SEG_RE='^[a-z0-9][a-z0-9._-]{0,62}$'
-if ! printf '%s' "$SPACE" | grep -Eiq "$SEG_RE"; then
+if [ "$(printf '%s\n' "$SPACE" | wc -l)" -ne 1 ] || ! printf '%s' "$SPACE" | grep -Eiq "$SEG_RE"; then
   echo "nixre: invalid space name" >&2
   exit 1
 fi
-if ! printf '%s' "$REPO" | grep -Eiq "$SEG_RE"; then
+if [ "$(printf '%s\n' "$REPO" | wc -l)" -ne 1 ] || ! printf '%s' "$REPO" | grep -Eiq "$SEG_RE"; then
   echo "nixre: invalid repo name" >&2
   exit 1
 fi
 
-ACCESS=$(curl -sf -H "Authorization: Bearer $TOKEN" \
+# Pass Authorization via stdin config so INTERNAL_TOKEN is not exposed in /proc/*/cmdline.
+ACCESS=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -sf --max-time 10 -K - \
   "$CORE/api/v1/internal/access/$OWNER/$SPACE/$REPO" || echo '{"exists":false,"read":false,"write":false}')
 
 EXISTS=$(echo "$ACCESS" | sed -n 's/.*"exists":\(true\|false\).*/\1/p')
 READ=$(echo "$ACCESS" | sed -n 's/.*"read":\(true\|false\).*/\1/p')
 WRITE=$(echo "$ACCESS" | sed -n 's/.*"write":\(true\|false\).*/\1/p')
 
-if [ "$EXISTS" != "true" ]; then
-  echo "nixre: repository not found" >&2
-  exit 1
-fi
-if [ "$ACTION" = "read" ] && [ "$READ" != "true" ]; then
-  echo "nixre: no read access to $SPACE/$REPO" >&2
+# Uniform error when missing or unreadable so private repo existence is never leaked.
+if [ "$EXISTS" != "true" ] || [ "$READ" != "true" ]; then
+  echo "nixre: repository not found or access denied" >&2
   exit 1
 fi
 if [ "$ACTION" = "write" ] && [ "$WRITE" != "true" ]; then

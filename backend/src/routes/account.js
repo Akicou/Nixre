@@ -11,6 +11,22 @@ import { assertPublicUrl } from '../lib/netGuard.js';
 import { aiNetworkPolicy } from '../lib/aiNetwork.js';
 import { listEmails, claimEmail, normalizeEmail } from '../lib/userEmails.js';
 
+const SSH_KEY_TYPES = new Set([
+  'ssh-ed25519', 'ssh-rsa', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521',
+  'sk-ssh-ed25519@openssh.com', 'sk-ecdsa-sha2-nistp256@openssh.com',
+]);
+
+// Strictly single-line `<type> <base64>`. Newlines/control characters would let
+// an uploaded "key" smuggle extra, unrestricted authorized_keys entries.
+export function normalizeSshKey(content) {
+  const raw = String(content ?? '');
+  if (/[\x00-\x08\x0a-\x1f\x7f]/.test(raw.trim())) return null;
+  const parts = raw.trim().split(/[ \t]+/);
+  if (parts.length < 2 || !SSH_KEY_TYPES.has(parts[0])) return null;
+  if (!/^[A-Za-z0-9+/]+=*$/.test(parts[1]) || parts[1].length > 16384) return null;
+  return `${parts[0]} ${parts[1]}`;
+}
+
 function fingerprintKey(content) {
   // ssh key line: "<type> <base64> [comment]"
   const parts = String(content).trim().split(/\s+/);
@@ -44,7 +60,11 @@ export function accountRoutes(pool, authenticate) {
 
   api.post('/user/publickeys', auth, async (req, res) => {
     const identifier = String(req.body?.identifier || '').trim();
-    const content = String(req.body?.content || '').trim();
+    const content = normalizeSshKey(req.body?.content);
+    if (!content) {
+      res.status(400).json({ message: 'Invalid SSH public key' });
+      return;
+    }
     if (!/^[a-z0-9][a-z0-9-_.]{0,63}$/i.test(identifier)) {
       res.status(400).json({ message: 'Invalid identifier' });
       return;
@@ -127,12 +147,12 @@ export function accountRoutes(pool, authenticate) {
   // underscores so the split in resolveBearer stays unambiguous.
   api.get('/user/tokens', auth, async (req, res) => {
     const { rows } = await pool.query(
-      'SELECT id, issued_at, expires_at FROM tokens WHERE user_uid = $1 ORDER BY issued_at',
+      'SELECT id, display_id, issued_at, expires_at FROM tokens WHERE user_uid = $1 AND scope IS NULL ORDER BY issued_at',
       [req.auth.user.uid],
     );
     res.json({
       tokens: rows.map(r => ({
-        identifier: r.id,
+        identifier: r.display_id || r.id,
         type: 'pat',
         issued_at: Number(r.issued_at),
         expires_at: Number(r.expires_at),
@@ -142,37 +162,46 @@ export function accountRoutes(pool, authenticate) {
 
   api.post('/user/tokens', auth, async (req, res) => {
     const identifier = String(req.body?.identifier || '').trim();
-    const lifetime = Number(req.body?.lifetime) || 30 * 24 * 60 * 60 * 1000;
+    const MAX_PAT_LIFETIME_MS = 365 * 24 * 60 * 60 * 1000;
+    const rawLifetime = req.body?.lifetime;
+    const lifetime = rawLifetime === undefined || rawLifetime === null
+      ? 30 * 24 * 60 * 60 * 1000
+      : Number(rawLifetime);
+    if (!Number.isFinite(lifetime) || lifetime <= 0 || lifetime > MAX_PAT_LIFETIME_MS) {
+      res.status(400).json({ message: 'Invalid token lifetime (1 ms to 365 days)' });
+      return;
+    }
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/i.test(identifier)) {
       res.status(400).json({ message: 'Invalid identifier (letters, digits, dashes)' });
       return;
     }
-    const dup = await pool.query('SELECT id FROM tokens WHERE user_uid = $1 AND id = $2', [
-      req.auth.user.uid,
-      identifier,
-    ]);
+    const dup = await pool.query(
+      'SELECT id FROM tokens WHERE user_uid = $1 AND (id = $2 OR display_id = $2)',
+      [req.auth.user.uid, identifier],
+    );
     if (dup.rows.length > 0) {
       res.status(409).json({ message: 'Token identifier already used' });
       return;
     }
+    const rowId = `${req.auth.user.uid}:${identifier}`;
     const secret = newPatSecret();
     const token = `nxp_${identifier}_${secret}`;
     const ts = Date.now();
     await pool.query(
-      'INSERT INTO tokens (id, user_uid, secret_hash, issued_at, expires_at) VALUES ($1, $2, $3, $4, $5)',
-      [identifier, req.auth.user.uid, sha256(token), ts, ts + lifetime],
+      'INSERT INTO tokens (id, display_id, user_uid, secret_hash, issued_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [rowId, identifier, req.auth.user.uid, sha256(token), ts, ts + Math.trunc(lifetime)],
     );
     res.status(201).json({
       access_token: token,
-      token: { identifier, type: 'pat', issued_at: ts, expires_at: ts + lifetime },
+      token: { identifier, type: 'pat', issued_at: ts, expires_at: ts + Math.trunc(lifetime) },
     });
   });
 
   api.delete('/user/tokens/:identifier', auth, async (req, res) => {
-    await pool.query('DELETE FROM tokens WHERE user_uid = $1 AND id = $2', [
-      req.auth.user.uid,
-      req.params.identifier,
-    ]);
+    await pool.query(
+      'DELETE FROM tokens WHERE user_uid = $1 AND (id = $2 OR display_id = $2)',
+      [req.auth.user.uid, req.params.identifier],
+    );
     res.json({});
   });
 
@@ -249,18 +278,33 @@ export function accountRoutes(pool, authenticate) {
       res.status(400).json({ message: 'A valid base URL is required' });
       return;
     }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(baseUrl);
+    } catch {
+      res.status(400).json({ message: 'A valid base URL is required' });
+      return;
+    }
+    if (parsedUrl.search || parsedUrl.hash || parsedUrl.username || parsedUrl.password || parsedUrl.pathname.includes('..')) {
+      res.status(400).json({ message: 'STT base URL must not contain query, fragment, credentials, or traversal segments' });
+      return;
+    }
     const urlCheck = await assertPublicUrl(baseUrl, aiNetworkPolicy());
     if (!urlCheck.ok) {
       res.status(400).json({ message: `STT endpoint rejected: ${urlCheck.message}` });
       return;
     }
     const existing = await pool.query(
-      'SELECT api_key_enc, key_mask FROM user_stt WHERE user_uid = $1',
+      'SELECT base_url, api_key_enc, key_mask FROM user_stt WHERE user_uid = $1',
       [req.auth.user.uid],
     );
     const prev = existing.rows[0];
-    const enc = apiKey ? encryptSecret(apiKey) : (prev?.api_key_enc || null);
-    const mask = apiKey ? maskSecret(apiKey) : (prev?.key_mask || null);
+    let prevOrigin = null;
+    try { prevOrigin = prev?.base_url ? new URL(prev.base_url).origin : null; } catch { /* ignore */ }
+    const originChanged = Boolean(prevOrigin && prevOrigin !== parsedUrl.origin);
+    // Never forward a previously stored API key to a different origin.
+    const enc = apiKey ? encryptSecret(apiKey) : (originChanged ? null : (prev?.api_key_enc || null));
+    const mask = apiKey ? maskSecret(apiKey) : (originChanged ? null : (prev?.key_mask || null));
     const ts = Date.now();
     await pool.query(
       `INSERT INTO user_stt (user_uid, base_url, model, api_key_enc, key_mask, updated)

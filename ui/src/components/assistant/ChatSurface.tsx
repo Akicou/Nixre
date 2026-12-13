@@ -178,6 +178,9 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
 
   // Conversations load from the sync backend on mount / repo change.
   useEffect(() => {
+    let cancelled = false;
+    let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+    followAbortRef.current?.abort();
     // A cross-repo session click lands here after the parent switches
     // repoPath — restore that conversation instead of resetting.
     const pending = pendingConvRef.current;
@@ -187,12 +190,16 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
       currentIdRef.current = pending.id;
       setMessages(pending.messages ?? []);
       setInput('');
-      listConversations(repoPath || undefined).then(setConversations).catch(() => setConversations([]));
-      if (variant === 'workspace') listConversations().then(setAllConversations).catch(() => {});
+      listConversations(repoPath || undefined).then(list => { if (!cancelled) setConversations(list); }).catch(() => { if (!cancelled) setConversations([]); });
+      if (variant === 'workspace') listConversations().then(list => { if (!cancelled) setAllConversations(list); }).catch(() => {});
       if (pending.runStatus === 'running' || pending.runStatus === 'stopping') {
-        setTimeout(() => attachFollow(pending.id), 0);
+        pendingTimer = setTimeout(() => { if (!cancelled) attachFollow(pending.id); }, 0);
       }
-      return;
+      return () => {
+        cancelled = true;
+        if (pendingTimer) clearTimeout(pendingTimer);
+        followAbortRef.current?.abort();
+      };
     }
     pendingConvRef.current = null;
     setConversations([]);
@@ -204,6 +211,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
     // showing an empty surface with no trace of the run.
     listConversations(repoPath || undefined)
       .then(list => {
+        if (cancelled) return;
         setConversations(list);
         if (currentIdRef.current || pendingConvRef.current) return;
         const running = list.find(
@@ -211,8 +219,13 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
         );
         if (running) loadConversation(running);
       })
-      .catch(() => setConversations([]));
-    if (variant === 'workspace') listConversations().then(setAllConversations).catch(() => setAllConversations([]));
+      .catch(() => { if (!cancelled) setConversations([]); });
+    if (variant === 'workspace') listConversations().then(list => { if (!cancelled) setAllConversations(list); }).catch(() => { if (!cancelled) setAllConversations([]); });
+    return () => {
+      cancelled = true;
+      if (pendingTimer) clearTimeout(pendingTimer);
+      followAbortRef.current?.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoPath, variant]);
 
@@ -542,8 +555,10 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
     await sendToJob('Continue');
   };
 
-  const effortBadge = (r: string) =>
-    r === 'none' ? '—' : r.charAt(0).toUpperCase() + r.slice(1);
+  const effortBadge = (level?: string | null) => {
+    const r = level || 'medium';
+    return r === 'none' ? '—' : r.charAt(0).toUpperCase() + r.slice(1);
+  };
 
   // Workspace session rail: every conversation across every repo, grouped
   // by repo — the Cursor-style agent task list.

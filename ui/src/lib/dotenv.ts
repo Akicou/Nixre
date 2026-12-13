@@ -44,10 +44,13 @@ export function parseDotenv(text: string): DotenvParseResult {
       errors.push(`Line ${no}: duplicate name '${key}'`);
       return;
     }
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-    ) {
+    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+      value = value
+        .slice(1, -1)
+        .replace(/\\(["\\nrt])/g, (_m, ch) =>
+          ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : ch,
+        );
+    } else if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
       value = value.slice(1, -1);
     }
     vars[key] = value;
@@ -67,8 +70,13 @@ export function serializeDotenv(vars: Record<string, string>): string {
       const v = vars[k];
       // Quote when the value has surrounding whitespace, newlines, or would
       // otherwise be ambiguous.
-      const needsQuotes = v === '' ? false : /[\s]/.test(v) || v.startsWith('#') || v.includes('"');
-      return `${k}=${needsQuotes ? `"${v.replace(/"/g, '\\"')}"` : v}`;
+      const needsQuotes = v === '' ? false : /[\s"\\]/.test(v) || v.startsWith('#');
+      const escaped = v
+        .replace(/\\/g, '\\\\')
+        .replace(/"/g, '\\"')
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n');
+      return `${k}=${needsQuotes ? `"${escaped}"` : v}`;
     })
     .join('\n');
 }

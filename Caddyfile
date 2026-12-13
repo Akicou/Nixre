@@ -18,6 +18,7 @@
 	# and the data: images the assistant renders) turns a would-be token theft
 	# into a blocked load.
 	header {
+		defer
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
@@ -31,6 +32,12 @@
 	# Read-only, scoped progress remains available while core / DB restart.
 	handle /update-status/* {
 		reverse_proxy unix//nixre-update-status/status.sock
+	}
+
+	# Internal core endpoints are strictly for sibling containers (nixre-ssh /
+	# git hooks) and must never be reachable from the internet.
+	handle /api/v1/internal/* {
+		respond 404
 	}
 
 	# All API traffic flows through nixre-core; it owns auth, sync, the

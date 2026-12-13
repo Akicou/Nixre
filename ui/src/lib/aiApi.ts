@@ -244,11 +244,14 @@ export async function streamAiChat(
       buf = buf.slice(idx + 2);
       for (const line of frame.split('\n')) {
         if (!line.startsWith('data:')) continue;
+        let evt: ChatStreamEvent;
         try {
-          const evt = JSON.parse(line.slice(5).trim()) as ChatStreamEvent;
-          if (evt.type === 'done' || evt.type === 'error') sawTerminal = true;
-          onEvent(evt);
-        } catch {}
+          evt = JSON.parse(line.slice(5).trim()) as ChatStreamEvent;
+        } catch {
+          continue;
+        }
+        if (evt.type === 'done' || evt.type === 'error') sawTerminal = true;
+        onEvent(evt);
       }
     }
   }

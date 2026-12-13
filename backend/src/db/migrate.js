@@ -27,11 +27,11 @@ async function reencryptSecrets(client) {
     // Identifiers are the fixed schema list above, never request input.
     const { rows } = await client.query(
       `SELECT ${keys.join(', ')}, ${column}${webhook ? ', secret' : ''} FROM ${table}
-       ${webhook ? '' : `WHERE ${column} IS NOT NULL`} FOR UPDATE`,
+       ${webhook ? '' : `WHERE ${column} IS NOT NULL AND ${column} <> ''`} FOR UPDATE`,
     );
     for (const row of rows) {
       try {
-        const plain = row[column] == null && webhook ? row.secret : decryptSecret(row[column]);
+        const plain = (!row[column] && webhook) ? row.secret : decryptSecret(row[column]);
         let current = false;
         if (row[column]?.startsWith('v1.')) {
           try {
@@ -54,9 +54,12 @@ async function reencryptSecrets(client) {
           rewritten++;
         }
         verified++;
-      } catch {
-        // Never log plaintext, ciphertext, or driver errors containing values.
-        throw new Error(`Secret migration failed for ${table}.${column}; transaction rolled back. Preserve the old key and check AI_SECRET_LEGACY and legacy recovery settings.`);
+      } catch (err) {
+        // Never log plaintext, ciphertext, or driver errors containing values,
+        // but preserve SQLSTATE codes so callers can distinguish DB vs key errors.
+        const wrapped = new Error(`Secret migration failed for ${table}.${column}; transaction rolled back. Preserve the old key and check AI_SECRET_LEGACY and legacy recovery settings.`);
+        if (err?.code) wrapped.code = err.code;
+        throw wrapped;
       }
     }
   }

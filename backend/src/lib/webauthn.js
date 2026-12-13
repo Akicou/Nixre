@@ -25,7 +25,8 @@ export function newChallenge() {
 
 export function takeChallenge(challenge) {
   sweepChallenges();
-  const entry = challenges.get(String(challenge || ''));
+  if (typeof challenge !== 'string' || !challenge) return false;
+  const entry = challenges.get(challenge);
   if (!entry) return false;
   challenges.delete(challenge);
   return entry.expires > Date.now();
@@ -108,48 +109,64 @@ export function algNameFromCoseLabel(label) {
 // byte strings (major 2), text strings (major 3), and finite maps (major 5).
 // Indefinite lengths and tags are not needed for browser-produced keys.
 function decodeCbor(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0 || buf.length > 16384) {
+    throw new Error('invalid CBOR payload size');
+  }
   let pos = 0;
+  let totalItems = 0;
+  const MAX_ITEMS = 64;
+  const MAX_DEPTH = 8;
   function readHead() {
+    if (pos >= buf.length) throw new Error('truncated CBOR header');
     const first = buf[pos++];
     const major = first >> 5;
     let info = first & 0x1f;
-    if (info === 24) info = buf[pos++];
-    else if (info === 25) {
+    if (info === 24) {
+      if (pos + 1 > buf.length) throw new Error('truncated CBOR uint8');
+      info = buf[pos++];
+    } else if (info === 25) {
+      if (pos + 2 > buf.length) throw new Error('truncated CBOR uint16');
       info = buf.readUInt16BE(pos);
       pos += 2;
     } else if (info === 26) {
+      if (pos + 4 > buf.length) throw new Error('truncated CBOR uint32');
       info = buf.readUInt32BE(pos);
       pos += 4;
-    } else if (info > 27) {
+    } else if (info >= 27) {
       throw new Error('unsupported CBOR header');
     }
     return { major, info };
   }
-  function readItem() {
+  function readItem(depth) {
+    if (depth > MAX_DEPTH) throw new Error('CBOR nesting too deep');
+    if (++totalItems > MAX_ITEMS) throw new Error('too many CBOR items');
     const { major, info } = readHead();
     if (major === 0) return info;
     if (major === 1) return -1 - info;
     if (major === 2) {
+      if (info > buf.length - pos) throw new Error('CBOR byte string out of bounds');
       const out = buf.subarray(pos, pos + info);
       pos += info;
       return Buffer.from(out);
     }
     if (major === 3) {
+      if (info > buf.length - pos) throw new Error('CBOR text string out of bounds');
       const out = buf.subarray(pos, pos + info);
       pos += info;
       return out.toString('utf8');
     }
     if (major === 5) {
-      const map = {};
+      if (info > MAX_ITEMS || info * 2 > buf.length - pos) throw new Error('CBOR map too large');
+      const map = Object.create(null);
       for (let i = 0; i < info; i++) {
-        const key = readItem();
-        map[key] = readItem();
+        const key = readItem(depth + 1);
+        map[key] = readItem(depth + 1);
       }
       return map;
     }
     throw new Error(`unsupported CBOR major type ${major}`);
   }
-  const value = readItem();
+  const value = readItem(0);
   if (pos !== buf.length) throw new Error('trailing CBOR bytes');
   return value;
 }
@@ -173,6 +190,7 @@ export function verifyAssertion({
 }) {
   const clientData = JSON.parse(b64urlToBuffer(clientDataJSON).toString('utf8'));
   if (clientData.type !== 'webauthn.get') throw new Error('wrong ceremony type');
+  if (clientData.crossOrigin === true) throw new Error('cross-origin assertion rejected');
   if (String(clientData.challenge) !== expectedChallenge) throw new Error('challenge mismatch');
   const origin = String(clientData.origin || '');
   if (expectedOrigin && origin !== expectedOrigin) throw new Error('origin mismatch');

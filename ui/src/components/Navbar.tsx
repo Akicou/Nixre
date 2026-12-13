@@ -144,7 +144,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentUser, onLogout }) => {
                     title="Agentic engineering workspace"
                     className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium border transition ${
                       location.pathname === '/agent'
-                        ? 'border-brand bg-brand/10 text-brand'
+                        ? 'border-brand bg-brand/10 text-txt-brand'
                         : 'border-border-subtle text-txt-secondary hover:text-txt-primary hover:border-border-mid'
                     }`}
                   >
@@ -156,7 +156,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentUser, onLogout }) => {
                     title="Agent workspace"
                     className={`sm:hidden min-h-11 min-w-11 flex items-center justify-center rounded border transition ${
                       location.pathname === '/agent'
-                        ? 'border-brand bg-brand/10 text-brand'
+                        ? 'border-brand bg-brand/10 text-txt-brand'
                         : 'border-border-subtle text-txt-secondary hover:text-txt-primary'
                     }`}
                   >
