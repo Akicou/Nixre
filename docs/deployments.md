@@ -7,10 +7,12 @@ Run any directory of a repo as a long-lived Docker service. You supply the Docke
 1. Repo → **Deployments** → *New service*. One repo can host several services. **Duplicate…** copies config and secrets.
 2. Set the root directory, **Detect Dockerfiles**, pick one, then port, CPU/RAM limits and env vars.
 3. Pushes to the watched branch auto-deploy. Any ref or sha can be deployed by hand.
-4. Releases are blue/green: the new container must pass health probes first. A failed build leaves the serving container alone. History supports logs, redeploy and rollback.
+4. Builds stream live over SSE. Releases are blue/green: the new container must pass health probes first. A failed build or release leaves the serving container alone and shows a red banner. History supports logs, redeploy and rollback.
 5. After a reboot, core recreates containers from stored images.
 
 A space's **Deployments** tab lists all its services with a live activity feed. Layout options: [repository-layouts.md](repository-layouts.md). Runtime options and bind-mount policy: [deployments-runtime.md](deployments-runtime.md).
+
+A Dockerfile is user-supplied code. Deployed apps run on the `nixre-apps` network and cannot reach Postgres.
 
 ## Env vars
 

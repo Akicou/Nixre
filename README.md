@@ -8,21 +8,24 @@ Own backend (Node + PostgreSQL), own git storage, own auth (argon2, sessions, pa
 
 - **Git** over HTTPS (token) and SSH (keys), public browsing, stars, ZIP/tar.gz downloads
 - **Pull requests** with diffs, merge or squash, required checks
-- **Actions**: `.nixre/workflows/*.yml`, throwaway containers, secrets, live logs
+- **Actions**: `.nixre/workflows/*.yml` on push, PR, cron or manual run; throwaway containers, secrets, live logs; `uses: nixre/deploy@v1` ships a service once tests pass
 - **Deployments**: any repo directory as a Docker service, blue/green, custom domains
 - **Security scan** every 3 hours, files issues for CVEs
 - **Assistant** plugin: Ask, Plan, Agent, Debug modes
-- **Signed webhooks**, spaces, passkeys
+- **Signed webhooks**, spaces, passkeys, SSH keys, file finder (`t`)
 
 ## Quick start
 
 ```bash
 git clone https://github.com/Akicou/Nixre.git && cd Nixre
-cp .env.example .env   # set NIXRE_INTERNAL_TOKEN, NIXRE_AI_SECRET, POSTGRES_PASSWORD
+cp .env.example .env
+# in .env: NIXRE_INTERNAL_TOKEN and NIXRE_AI_SECRET (each: openssl rand -hex 32),
+#          POSTGRES_PASSWORD, and NIXRE_REGISTRATION_CLOSED=false for the first signup
+(cd ui && npm ci && npm run build)   # Caddy serves ui/dist, which is not committed
 docker compose up -d
 ```
 
-Open `http://localhost:3000`. The first account becomes admin. Registration is closed unless `NIXRE_REGISTRATION_CLOSED=false`.
+Open `http://localhost:3000` and register. The first account becomes admin. Registration is closed by default, which blocks that first signup too, so set it to `false` first and close it again afterwards (admin console). Details: [getting-started](docs/getting-started.md).
 
 ## Docs
 
@@ -36,6 +39,7 @@ Open `http://localhost:3000`. The first account becomes admin. Registration is c
 | Security | [scan](docs/security-scan.md), [upgrade](docs/security-upgrade.md) |
 | Updates | [instance-updates](docs/instance-updates.md) |
 | Code layout, tests, API | [architecture](docs/architecture.md) |
+| Contributing (agents and humans) | [AGENTS.md](AGENTS.md) |
 
 ## License
 

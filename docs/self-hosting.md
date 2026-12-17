@@ -50,7 +50,7 @@ Two ways to put an instance online. **A (Cloudflare Tunnel)** needs no port forw
 
 5. Cloudflare SSL/TLS mode **Full** is enough.
 
-New proxied records can hit stale NXDOMAIN caches for a few minutes. Flush DNS or restart the browser.
+New proxied records can hit stale NXDOMAIN caches for a few minutes. Flush DNS (`ipconfig /flushdns` on Windows) or restart the browser.
 
 ### SSH clients
 

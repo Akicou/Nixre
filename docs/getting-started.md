@@ -10,13 +10,15 @@ cp .env.example .env
 #   openssl rand -hex 32  -> NIXRE_INTERNAL_TOKEN
 #   openssl rand -hex 32  -> NIXRE_AI_SECRET
 #   POSTGRES_PASSWORD
+(cd ui && npm ci && npm run build)
 docker compose up -d
 ```
 
 Open `http://localhost:3000` and register. The first account becomes admin.
 
-- Compose refuses to start without those three values. Core refuses to boot on a published default for the first two.
-- Registration is **closed** by default. Set `NIXRE_REGISTRATION_CLOSED=false` before first boot (or use the admin console) to allow signups.
+- Compose refuses to start without those three values. Core refuses to boot on a published default for the first two, because `/api/v1/internal/*` is reachable through `/api/*`.
+- Caddy serves `ui/dist`, which is gitignored. Build it once before the first `up`.
+- Registration is **closed** by default and that blocks the first signup too. Set `NIXRE_REGISTRATION_CLOSED=false` in `.env` before first boot, register, then close it again in the admin console.
 - Upgrading an existing install? Read [security-upgrade.md](security-upgrade.md) first.
 
 ## Services
@@ -37,7 +39,9 @@ Postgres sits on the internal `nixre-data` network and only core reaches it. Dep
 HTTPS needs a token as the password. Account passwords are never accepted for git.
 
 1. Create a token in **Settings → Access Tokens** (`nxp_…`, shown once, expires in 30 days by default).
-2. `git clone https://<host>/git/<space>/<repo>.git` and enter any username plus the token.
+2. `git clone https://<host>/git/<space>/<repo>.git` and enter any username plus the token, or embed it: `https://<user>:<token>@<host>/git/<space>/<repo>.git`.
+
+`Authentication failed` usually means the token expired. Mint a new one.
 
 SSH has no prompts and no expiry. Add a key in **Settings → SSH Keys**, then:
 

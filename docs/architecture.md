@@ -10,9 +10,10 @@ Nixre
  │    ├── src/components/, pages/     views and shared components
  │    └── dist/                       build output (gitignored)
  ├── backend/                         nixre-core
- │    ├── src/routes/                 auth, sync, forge, pullreq, account
+ │    ├── src/routes/                 auth, forge, pullreq, deployments, actions,
+ │    │                               webhooks, updates, securityScan, agentControls, ...
  │    ├── src/git/                    git CLI wrappers + Smart HTTP
- │    ├── src/lib/auth.js             argon2, sessions, PATs
+ │    ├── src/lib/                    auth.js (argon2, sessions, PATs), deploy*, actions, updater
  │    └── src/db/migrations/          SQL, applied on boot
  ├── ssh/                             nixre-ssh
  │    ├── nixre-git-shell             per-key ForcedCommand wrapper
@@ -25,9 +26,12 @@ Nixre
 ## Tests
 
 ```bash
-npm test            # repo root: backend + UI
-cd ui && npm test   # UI only (must run from ui/)
+npm test                       # repo root: backend + UI
+cd backend && npm test         # backend only
+cd ui && npm ci && npm test    # UI only (must run from ui/)
 ```
+
+Backend changes need a rebuild: `docker compose up -d --build nixre-core`. UI changes: `cd ui && npm run build`. Never commit `ui/dist` or `.env`. Full contributor rules: [AGENTS.md](../AGENTS.md).
 
 ## API surface
 
