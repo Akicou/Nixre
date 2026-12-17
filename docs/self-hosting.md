@@ -66,7 +66,7 @@ Then `git clone git@git.example.com:<space>/<repo>.git`.
 ## B: Direct exposure
 
 1. **DNS**: A record `git` → your public IPv4 (`curl ifconfig.me`), TTL 300s.
-2. **Router**: forward TCP `80` and `443` to the server. On a Sunrise Connect Box 3: `http://192.168.1.1` → Advanced settings → Security → Port forwarding. If the option is missing you are on DS-Lite; ask your ISP for a public IPv4 dual-stack profile.
+2. **Router**: forward TCP `80` and `443` to the server. If your router has no port-forwarding option you are probably on DS-Lite; ask your ISP for a public IPv4 dual-stack profile.
 3. **Caddy**:
 
    ```caddyfile

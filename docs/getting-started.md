@@ -22,8 +22,8 @@ docker compose up -d
 Open `http://localhost:3000` and register. The first account becomes admin.
 
 - Compose refuses to start without those three values. Core refuses to boot on a published default for the first two, because `/api/v1/internal/*` is reachable through `/api/*`.
-- Caddy serves `ui/dist`, which is gitignored. Build it once before the first `up`.
-- Registration is **closed** by default and that blocks the first signup too. After registering, close it again in the admin console.
+- `ui/dist` is gitignored and served by Caddy, so build it before the first `up`.
+- Registration defaults to closed, even for the first signup. Close it again after registering.
 - Upgrading an existing install? Read [security-upgrade.md](security-upgrade.md) first.
 
 ## Services
