@@ -2,7 +2,7 @@
 
 > **Status: complete.** This is the historical plan that removed Gitness, written in the tense it was authored in. Nixre now runs a single `nixre-core` backend (Node + Postgres + on-disk bare git repos) serving `/api/v1` and `/git/*`, with no Gitness image in `docker-compose.yml`.
 >
-> For the current architecture see [`README.md`](../README.md) and [`llms.txt`](../llms.txt). The only Gitness reference left is `scripts/migrate-from-gitness.js`, a one-time tool for operators coming from a legacy install.
+> For the current architecture see [`docs/architecture.md`](architecture.md) and [`llms.txt`](../llms.txt). The only Gitness reference left is `scripts/migrate-from-gitness.js`, a one-time tool for operators coming from a legacy install.
 
 **Goal:** no external forge dependencies. One codebase, one database, one git engine.
 
@@ -89,7 +89,7 @@ Under option A: `api.ts` points at `/api/v1` and keeps the 401 redirect; the pas
 | `backend/` | grows from sync-only (~350 LOC) to core: `src/routes/{auth,spaces,repos,gitdata,pullreq,account,admin,sync}.js`, `src/git/` CLI wrappers, `src/db/` migrations |
 | `Caddyfile` | `/git/*` → nixre-core |
 | `ui/vite.config.ts` | dev proxy `/api` + `/git` → core port |
-| `README.md` | update stack diagram, remove Gitness mentions |
+| `docs/architecture.md` | update stack diagram, remove Gitness mentions |
 | new `migrations/` | SQL migrations for the full schema |
 
 `scripts/migrate-from-gitness.js` creates space and repo rows for each Gitness repo, then runs `git clone --mirror http://old-gitness/... target.git` (full history, branches, tags). Users and tokens are re-registered or moved through admin endpoints. PR history is not migrated.
