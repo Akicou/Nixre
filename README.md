@@ -19,13 +19,16 @@ Own backend (Node + PostgreSQL), own git storage, own auth (argon2, sessions, pa
 ```bash
 git clone https://github.com/Akicou/Nixre.git && cd Nixre
 cp .env.example .env
-# in .env: NIXRE_INTERNAL_TOKEN and NIXRE_AI_SECRET (each: openssl rand -hex 32),
-#          POSTGRES_PASSWORD, and NIXRE_REGISTRATION_CLOSED=false for the first signup
+```
+
+Edit `.env`: set `NIXRE_INTERNAL_TOKEN` and `NIXRE_AI_SECRET` (each `openssl rand -hex 32`), `POSTGRES_PASSWORD`, and `NIXRE_REGISTRATION_CLOSED=false` so the first signup works. Then:
+
+```bash
 (cd ui && npm ci && npm run build)   # Caddy serves ui/dist, which is not committed
 docker compose up -d
 ```
 
-Open `http://localhost:3000` and register. The first account becomes admin. Registration is closed by default, which blocks that first signup too, so set it to `false` first and close it again afterwards (admin console). Details: [getting-started](docs/getting-started.md).
+Open `http://localhost:3000` and register. The first account becomes admin. Close registration again in the admin console. More: [getting-started](docs/getting-started.md).
 
 ## Docs
 

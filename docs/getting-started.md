@@ -6,10 +6,15 @@
 git clone https://github.com/Akicou/Nixre.git
 cd Nixre
 cp .env.example .env
-# Fill in .env:
-#   openssl rand -hex 32  -> NIXRE_INTERNAL_TOKEN
-#   openssl rand -hex 32  -> NIXRE_AI_SECRET
-#   POSTGRES_PASSWORD
+```
+
+Edit `.env` before going on:
+
+- `NIXRE_INTERNAL_TOKEN`, `NIXRE_AI_SECRET`: `openssl rand -hex 32` each
+- `POSTGRES_PASSWORD`
+- `NIXRE_REGISTRATION_CLOSED=false` for the first signup
+
+```bash
 (cd ui && npm ci && npm run build)
 docker compose up -d
 ```
@@ -18,7 +23,7 @@ Open `http://localhost:3000` and register. The first account becomes admin.
 
 - Compose refuses to start without those three values. Core refuses to boot on a published default for the first two, because `/api/v1/internal/*` is reachable through `/api/*`.
 - Caddy serves `ui/dist`, which is gitignored. Build it once before the first `up`.
-- Registration is **closed** by default and that blocks the first signup too. Set `NIXRE_REGISTRATION_CLOSED=false` in `.env` before first boot, register, then close it again in the admin console.
+- Registration is **closed** by default and that blocks the first signup too. After registering, close it again in the admin console.
 - Upgrading an existing install? Read [security-upgrade.md](security-upgrade.md) first.
 
 ## Services
