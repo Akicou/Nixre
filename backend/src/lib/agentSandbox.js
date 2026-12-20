@@ -16,7 +16,7 @@ import { access, constants } from 'node:fs/promises';
 import * as fs from 'node:fs/promises';
 import { repoDir, REPOS_ROOT } from '../git/repo.js';
 import { pool } from '../db/pool.js';
-import { newPatSecret, sha256 } from './auth.js';
+import { newPatSecret, sha256, AGENT_API_SCOPE } from './auth.js';
 import { getDecryptedSecret } from './userSecrets.js';
 import { parseWorkspacePath, workspaceGitDir, resolveWorkspace } from './workspaces.js';
 import { spawnedContainerNetwork } from './dockerNetwork.js';
@@ -33,11 +33,16 @@ const CREDS_FILE = '/workspace/.agent-creds';
 const GIT_CREDS_STORE = '/workspace/.git-credentials';
 const GITHUB_CREDS_FILE = '/workspace/.github-creds';
 const GITHUB_TOKEN_FILE = '/workspace/.github-token';
+// Config for the preinstalled `nixre` CLI: core's API URL + the sandbox's
+// agent_api token. Lives outside the repo checkout so it is never committed.
+const NIXRE_CLI_CONFIG = '/workspace/.nixre-cli.json';
 // Where the sandbox reaches core's git smart-HTTP endpoint. The sandbox
 // container is attached to core's docker network so this name resolves.
 const CORE_GIT_URL = process.env.CORE_URL || 'http://nixre-core:3002';
 const MARKER = '__NIXRE_EXIT__';
-const SANDBOX_POLICY_VERSION = '2';
+// 3: image bakes in the nixre CLI + NIXRE_CONFIG env; older containers are
+// replaced on next use (workspace volume kept) so the prompt's promise holds.
+const SANDBOX_POLICY_VERSION = '3';
 
 function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
@@ -175,11 +180,49 @@ async function ensureVolume(name) {
 // The sandbox pushes back into the hosted repo over core's git smart-HTTP
 // endpoint (the ro mount is fetch-only). Auth is a short-lived PAT minted for
 // the conversation's user, rewritten on every sync; it expires with the volume.
-async function mintSandboxToken(key, uid, scope = null) {
-  const id = `agent-sbx-${hashId(key)}`;
+const TOKEN_TTL_MS = (Number(process.env.SANDBOX_IDLE_MS) || 30 * 60 * 1000) + 15 * 60 * 1000;
+const TOKEN_REFRESH_MS = 5 * 60 * 1000;
+const tokenRefreshedAt = new Map();
+
+function sandboxTokenIds(key) {
+  const h = hashId(key);
+  return [`agent-sbx-${h}`, `agent-api-${h}`];
+}
+
+// Both sandbox tokens die with the sandbox: on policy failure and idle stop.
+// The next start re-mints them in syncRepo.
+async function revokeSandboxTokens(key) {
+  tokenRefreshedAt.delete(key);
+  await pool.query('DELETE FROM tokens WHERE id = ANY($1::text[])', [sandboxTokenIds(key)]).catch(() => {});
+}
+
+// Tokens are minted with a TTL of idle + 15m when the container starts. A
+// conversation that stays active longer than that would otherwise lose
+// git push and the CLI mid-task, so slide the expiry while it is in use.
+// Returns false when no live token was found (expired while core was down,
+// or revoked), so the caller can re-run syncRepo to mint fresh ones; true
+// when refreshed or throttled. Expired tokens are never revived.
+async function refreshSandboxTokens(key) {
+  const now = Date.now();
+  if (now - (tokenRefreshedAt.get(key) || 0) < TOKEN_REFRESH_MS) return true;
+  tokenRefreshedAt.set(key, now);
+  try {
+    const r = await pool.query(
+      'UPDATE tokens SET expires_at = $2 WHERE id = ANY($1::text[]) AND expires_at > $3',
+      [sandboxTokenIds(key), now + TOKEN_TTL_MS, now],
+    );
+    return r.rowCount > 0;
+  } catch (err) {
+    console.warn('sandbox token refresh failed:', err.message);
+    return true;
+  }
+}
+
+async function mintSandboxToken(key, uid, scope = null, prefix = 'agent-sbx') {
+  const id = `${prefix}-${hashId(key)}`;
   const token = `nxp_${id}_${newPatSecret()}`;
   const now = Date.now();
-  const ttlMs = (Number(process.env.SANDBOX_IDLE_MS) || 30 * 60 * 1000) + 15 * 60 * 1000;
+  const ttlMs = TOKEN_TTL_MS;
   await pool.query('DELETE FROM tokens WHERE id = $1', [id]);
   await pool.query(
     'INSERT INTO tokens (id, user_uid, secret_hash, issued_at, expires_at, scope) VALUES ($1, $2, $3, $4, $5, $6)',
@@ -274,6 +317,24 @@ git -C "$WORK" config credential.https://github.com.helper ${shellQuote(`!f() { 
   } catch (err) {
     console.warn('sandbox github secret load failed:', err.message);
   }
+  // Pre-authenticate the `nixre` CLI for every workspace kind. The token is
+  // agent_api-scoped: forge/deploy routes only, never admin, no credential
+  // or account routes (see agentApiAllowed in lib/auth.js).
+  let cliSetup = `rm -f ${NIXRE_CLI_CONFIG}\n`;
+  if (uid) {
+    try {
+      const apiToken = await mintSandboxToken(key, uid, AGENT_API_SCOPE, 'agent-api');
+      const cfg = JSON.stringify({ url: CORE_GIT_URL, token: apiToken });
+      cliSetup = `
+umask 077
+printf '%s\\n' ${shellQuote(cfg)} > ${NIXRE_CLI_CONFIG}
+chmod 600 ${NIXRE_CLI_CONFIG}
+umask 022
+`;
+    } catch (err) {
+      console.warn('sandbox nixre CLI token mint failed:', err.message);
+    }
+  }
   const script = `set -eu
 ${bareBlock}
 WORK=${shellQuote(WORK_DIR)}
@@ -284,7 +345,8 @@ ${workSync}
 git -C "$WORK" config user.name ${shellQuote(name)}
 git -C "$WORK" config user.email ${shellQuote(email)}
 ${credsSetup}
-${githubSetup}`;
+${githubSetup}
+${cliSetup}`;
   const { output, code } = await dockerExec(containerId, ['bash', '-lc', script]);
   if (code !== 0) {
     throw new Error(`Git sync failed (exit ${code}): ${output.slice(0, 400)}`);
@@ -392,6 +454,7 @@ async function createContainer(key, userId, conversationId, repoPath, policy) {
     name: containerName(key),
     Image: SANDBOX_IMAGE,
     WorkingDir: '/workspace',
+    Env: [`NIXRE_CONFIG=${NIXRE_CLI_CONFIG}`],
     Labels: {
       'nixre.sandbox': 'true',
       'nixre.sandbox.policy': SANDBOX_POLICY_VERSION,
@@ -434,7 +497,7 @@ async function ensureRunningContainer(key, userId, conversationId, repoPath, spa
     } catch (err) {
       closeShell(key);
       await stopContainerByName(name);
-      await pool.query('DELETE FROM tokens WHERE id = $1', [`agent-sbx-${hashId(key)}`]).catch(() => {});
+      await revokeSandboxTokens(key);
       throw err;
     }
     let container;
@@ -475,10 +538,16 @@ async function ensureRunningContainer(key, userId, conversationId, repoPath, spa
       closeShell(key);
       try {
         await syncRepo(info.Id, repoPath, key, { ...user, uid: userId });
+        tokenRefreshedAt.set(key, Date.now());
       } catch (err) {
         await stopContainerByName(name);
         throw err;
       }
+    } else if (!(await refreshSandboxTokens(key))) {
+      // Running container whose tokens lapsed (e.g. core was down past the
+      // TTL): re-sync re-mints git + CLI credentials without touching work.
+      await syncRepo(info.Id, repoPath, key, { ...user, uid: userId });
+      tokenRefreshedAt.set(key, Date.now());
     }
 
     touch(key);
@@ -525,6 +594,7 @@ async function spawnShell(key, containerId) {
   });
   try {
     stream.write(`[ -f ${GITHUB_TOKEN_FILE} ] && export GITHUB_TOKEN=$(cat ${GITHUB_TOKEN_FILE})\n`);
+    stream.write(`export NIXRE_CONFIG=${NIXRE_CLI_CONFIG}\n`);
     stream.write(`cd ${WORK_DIR} 2>/dev/null || cd /workspace\n`);
   } catch (err) {
     kill(err);
@@ -862,7 +932,7 @@ export function startSandboxSweeper() {
             if (!info && err.statusCode === 404) return; // replaced while waiting; never stop its successor
             if (keyGuess) closeShell(keyGuess);
             await stopContainerByName(row.Id);
-            if (keyGuess) await pool.query('DELETE FROM tokens WHERE id = $1', [`agent-sbx-${hashId(keyGuess)}`]).catch(() => {});
+            if (keyGuess) await revokeSandboxTokens(keyGuess);
             console.error('sandbox policy check:', err.message);
             return;
           }
@@ -873,6 +943,7 @@ export function startSandboxSweeper() {
           if (last && now - last > IDLE_MS && info.State.Status === 'running') {
             if (keyGuess) closeShell(keyGuess);
             await stopContainerByName(row.Id);
+            if (keyGuess) await revokeSandboxTokens(keyGuess);
           }
           if (last && now - last > VOLUME_TTL_MS && info.State.Status !== 'running') {
             const vol = info.Mounts?.find(m => m.Destination === '/workspace')?.Name;

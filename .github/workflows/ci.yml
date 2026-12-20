@@ -190,8 +190,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: nixre-core, context: backend, args: 'NIXRE_REVISION=${{ github.sha }}' }
-          - { name: nixre-agent-sandbox, context: backend/agent-sandbox, args: '' }
+          - { name: nixre-core, context: backend, args: 'NIXRE_REVISION=${{ github.sha }}', contexts: '' }
+          - { name: nixre-agent-sandbox, context: backend/agent-sandbox, args: '', contexts: 'cli=./cli' }
     steps:
       - uses: actions/checkout@v4
 
@@ -211,6 +211,7 @@ jobs:
           context: ${{ matrix.context }}
           push: true
           build-args: ${{ matrix.args }}
+          build-contexts: ${{ matrix.contexts }}
           tags: |
             ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.name }}:${{ github.sha }}
             ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.name }}:latest

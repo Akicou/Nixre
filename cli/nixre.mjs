@@ -306,10 +306,20 @@ export function parseRepoArgs(args, { allowService = true } = {}) {
 }
 
 export function detectRepoFromGit(cwd = process.cwd()) {
-  let url;
-  try {
-    url = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim();
-  } catch { return null; }
+  // Fetch URL first, then the push URL: the Nixre assistant sandbox fetches
+  // from a local bare repo path but pushes to .../git/space/repo.git.
+  for (const args of [['remote', 'get-url', 'origin'], ['remote', 'get-url', '--push', 'origin']]) {
+    let url;
+    try {
+      url = execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim();
+    } catch { return null; }
+    const found = parseRepoRemote(url);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function parseRepoRemote(url) {
   if (!url) return null;
   // https://host/git/space/repo.git
   let m = url.match(/\/git\/([^/]+)\/([^/]+?)(?:\.git)?$/);

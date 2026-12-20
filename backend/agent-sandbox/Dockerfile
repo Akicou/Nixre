@@ -33,6 +33,14 @@ RUN npm install -g playwright \
   && playwright install --with-deps chromium \
   && npm cache clean --force
 
+# The `nixre` CLI (single file, zero deps, Node 18+) on PATH so the assistant
+# can drive the forge + deploy API. Copied from this checkout's cli/ via the
+# `cli` named build context (compose additional_contexts / buildx
+# --build-context), so it always matches the running backend. Core writes a
+# pre-authenticated config to /workspace/.nixre-cli.json and sets NIXRE_CONFIG.
+COPY --from=cli --chmod=755 nixre.mjs /usr/local/bin/nixre
+RUN nixre --version
+
 WORKDIR /workspace
 
 CMD ["sleep", "infinity"]

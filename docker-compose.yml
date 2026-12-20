@@ -21,7 +21,11 @@ networks:
 
 services:
   nixre-agent-sandbox:
-    build: ./backend/agent-sandbox
+    build:
+      context: ./backend/agent-sandbox
+      # The `nixre` CLI is baked in from this checkout (same revision as core).
+      additional_contexts:
+        cli: ./cli
     image: nixre-agent-sandbox:latest
     restart: "no"
     entrypoint: ["true"]

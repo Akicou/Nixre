@@ -241,6 +241,8 @@ export class HostDriver {
       if (await this.pullPublished(published, context.plan.target, image)) continue;
       await this.run('docker', ['build', '-t', image,
         ...(directory === 'backend' ? ['--build-arg', `NIXRE_REVISION=${context.plan.target}`] : []),
+        // The sandbox image bakes in the `nixre` CLI from the same checkout.
+        ...(directory === 'backend/agent-sandbox' ? ['--build-context', `cli=${path.join(context.candidate, 'cli')}`] : []),
         path.join(context.candidate, directory)], { timeout: 20 * 60_000 });
     }
     context.override = path.join(context.folder, 'candidate.compose.json');

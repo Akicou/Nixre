@@ -81,6 +81,12 @@ Tests passing is not proof the thing looks or works right. Human must see it.
 - **Where media lives:** attach to the PR description or a PR comment. Do NOT commit screenshots or videos into the repo (it bloats clones). Check them for secrets, tokens, emails and real hostnames before uploading, same as the `skills/` cleaning rule.
 - Say in the PR which screenshot or video proves which claim.
 
+### If change the `nixre` CLI (`cli/nixre.mjs`)
+- The assistant sandbox image BAKES IN the CLI (`COPY --from=cli`, named build context `cli=./cli`). Rebuild it: `docker compose build nixre-agent-sandbox`. Old sandboxes keep the old CLI until recreated.
+- Three places build that image and ALL need the `cli` context: `docker-compose.yml` (`additional_contexts`), `.github/workflows/ci.yml` (`build-contexts`), `scripts/updater/driver.mjs` (`--build-context`). Add one, add all.
+- The assistant is told how to use it in `backend/src/lib/assistantModes.js` (`NIXRE_CLI` block). New command? Update that block + `skills/nixre/references/cli.md`.
+- Sandbox CLI token is scope `agent_api`, fenced by `agentApiAllowed` in `backend/src/lib/auth.js` (allowlist). New API route the agent should use outside `/spaces` and `/repos`? Add it there ON PURPOSE, with a test in `backend/src/test/agentApiScope.test.js`. Never widen it to credential/admin/AI routes.
+
 ### If change the deployment feature
 - Backend: `backend/src/routes/deployments.js`, `backend/src/lib/deploy*`.
 - Frontend: `ui/src/pages/DeploymentsPage.tsx`, `ui/src/components/SpaceDeployments.tsx`, `DeploymentsOverview.tsx`, `ui/src/lib/api.ts`, `ui/src/lib/deployEvents.ts`.

@@ -331,7 +331,10 @@ export async function searchCode(space, repo, args, permissions = {}, context = 
 const BLOCKED = /\brm\s+-rf\s+[/~]|\bmkfs\b|:\(\)\{.*\};:|dd\s+if=\/dev\/[\w]+\s+of=\/dev\/|shutdown|reboot/i;
 
 /** In Plan mode, shell commands must be strictly read-only / research. */
-const PLAN_MODE_WRITE_BLOCK = /(?:>|>>|\|\|\s*touch|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|\brm\b|\bmkdir\b|\brmdir\b|\bchmod\b|\bchown\b|\bgit\s+(?:commit|push|checkout\s+-b|merge|rebase|reset|apply|stash|cherry-pick|clean|branch\s+-[dDmM]|tag)\b|\bnpm\s+(?:install|i|ci|add|remove|uninstall|update)\b|\byarn\s+(?:add|remove|install)\b|\bpnpm\s+(?:add|remove|install|i)\b|\bpip\s+(?:install|uninstall)\b)/i;
+// The `nixre` CLI's mutating verbs (deploy run/create/set/rollback, env set,
+// domain add/verify/dns, ...) change live forge state, so Plan mode blocks
+// them too; `rm` is already caught above. Read verbs (ls/show/logs/...) pass.
+const PLAN_MODE_WRITE_BLOCK = /(?:>|>>|\|\|\s*touch|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|\brm\b|\bmkdir\b|\brmdir\b|\bchmod\b|\bchown\b|\bgit\s+(?:commit|push|checkout\s+-b|merge|rebase|reset|apply|stash|cherry-pick|clean|branch\s+-[dDmM]|tag)\b|\bnpm\s+(?:install|i|ci|add|remove|uninstall|update)\b|\byarn\s+(?:add|remove|install)\b|\bpnpm\s+(?:add|remove|install|i)\b|\bpip\s+(?:install|uninstall)\b|\bnixre\b[^;&|\n]*\b(?:create|set|run|redeploy|rollback|cancel|add|verify|dns|login|logout)\b)/i;
 
 /** cat > with no heredoc/pipe waits for stdin and hangs across separate tool calls. */
 const INTERACTIVE_CAT = /^\s*cat\s+>\s*(\S+)?\s*$/;
