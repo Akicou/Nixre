@@ -4,19 +4,39 @@
 the same JSON API described in [deploy-api.md](deploy-api.md). It reads and
 writes with a personal access token; nothing needs a browser.
 
+Install — one file, Node 18+ (built-in fetch), no npm, no build:
+
 ```bash
-curl -fsSL https://nixre.dev/nixre.mjs -o ~/.local/bin/nixre && chmod +x ~/.local/bin/nixre
-# or from this repo:
-# curl -fsSL https://raw.githubusercontent.com/Akicou/Nixre/main/cli/nixre.mjs -o ~/.local/bin/nixre
+node --version                                   # must be v18+
+mkdir -p ~/.local/bin
+curl -fsSL https://nixre.dev/nixre.mjs -o ~/.local/bin/nixre
+chmod +x ~/.local/bin/nixre
+# make sure ~/.local/bin is on PATH (idempotent):
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc; export PATH="$HOME/.local/bin:$PATH";; esac
+nixre --version && nixre --help
 ```
+
+Alternatives: `wget -qO …`; from the repo
+`https://raw.githubusercontent.com/Akicou/Nixre/main/cli/nixre.mjs`; copy to any
+dir on PATH; no install at all → save to `/tmp/nixre.mjs` and call
+`node /tmp/nixre.mjs …`; Windows: `irm https://nixre.dev/nixre.mjs -OutFile
+"$env:USERPROFILE\nixre.mjs"` then `node "$env:USERPROFILE\nixre.mjs" …`.
 
 ## Authenticate
 
+A personal access token (`nxp_…`) comes from **Settings → Access Tokens** in
+the UI (or `POST /api/v1/user/tokens`). Agents should use the non-interactive
+form (or env vars) — never hard-code a token in a skill or command history.
+
 ```bash
-nixre login --url https://git.<your-domain>   # prompts for a PAT (nxp_…)
+nixre login --url https://git.<your-domain> --token nxp_...   # verified, then saved (0600)
+# or: export NIXRE_URL=https://git.<your-domain> NIXRE_TOKEN=nxp_...
 nixre whoami
 nixre doctor                                  # URL, token, /user, /spaces, overview
+nixre config                                  # config path + masked token
 ```
+
+Plain `nixre login --url …` prompts for the token (hidden input).
 
 | Source (highest first) | URL | Token |
 |---|---|---|

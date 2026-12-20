@@ -9,23 +9,46 @@ Requires **Node 18+** (uses the built-in `fetch`). No npm install.
 
 ## Install
 
+One file, needs **Node 18+** (check with `node --version`). No npm, no build.
+
 ```bash
+mkdir -p ~/.local/bin
 curl -fsSL https://nixre.dev/nixre.mjs -o ~/.local/bin/nixre
 chmod +x ~/.local/bin/nixre
-# or straight from the repo:
-curl -fsSL https://raw.githubusercontent.com/Akicou/Nixre/main/cli/nixre.mjs -o ~/.local/bin/nixre && chmod +x ~/.local/bin/nixre
+
+# make sure ~/.local/bin is on PATH (idempotent)
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc; export PATH="$HOME/.local/bin:$PATH";; esac
+
+nixre --version && nixre --help
 ```
+
+Alternatives:
+
+- no curl: `wget -qO ~/.local/bin/nixre https://nixre.dev/nixre.mjs && chmod +x ~/.local/bin/nixre`
+- from the repo: `https://raw.githubusercontent.com/Akicou/Nixre/main/cli/nixre.mjs`
+- no write access to `~/.local/bin`: put it in any dir on PATH (`sudo install -m755 nixre /usr/local/bin/nixre`)
+- no install at all: save to `/tmp/nixre.mjs` and run `node /tmp/nixre.mjs --help`
+- Windows (PowerShell): `irm https://nixre.dev/nixre.mjs -OutFile "$env:USERPROFILE\nixre.mjs"` then `node "$env:USERPROFILE\nixre.mjs" --help`
 
 ## Log in
 
+The token is a personal access token (`nxp_…`), minted under **Settings → Access
+Tokens** in the Nixre UI (or `POST /api/v1/user/tokens`).
+
 ```bash
-nixre login --url https://git.example.com        # prompts for a PAT (nxp_…)
+# non-interactive (agents): saves URL + token after verifying them
+nixre login --url https://git.example.com --token nxp_...
+
+# or skip the config file — env vars work for every command
+export NIXRE_URL=https://git.example.com
+export NIXRE_TOKEN=nxp_...
+
 nixre whoami
-nixre doctor
+nixre doctor      # URL, token, /user, /spaces, deployments overview
 ```
 
-A personal access token is minted under **Settings → Access Tokens** in the UI.
-Saved to `~/.config/nixre/config.json` (0600); override with:
+`login` with no `--token` prompts (hidden input). The config file is
+`~/.config/nixre/config.json` (0600); override with:
 
 | Precedence | URL | Token |
 |---|---|---|
