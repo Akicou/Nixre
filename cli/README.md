@@ -10,16 +10,22 @@ Requires **Node 18+** (uses the built-in `fetch`). No npm install.
 ## Install
 
 One file, needs **Node 18+** (check with `node --version`). No npm, no build.
+Install it **on PATH** so `nixre` is globally available from any directory and
+any later shell/agent session (don't leave it in the current directory).
 
 ```bash
 mkdir -p ~/.local/bin
 curl -fsSL https://nixre.dev/nixre.mjs -o ~/.local/bin/nixre
 chmod +x ~/.local/bin/nixre
 
-# make sure ~/.local/bin is on PATH (idempotent)
+# make sure ~/.local/bin is on PATH (idempotent; also add to ~/.zshrc / ~/.profile if used)
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc; export PATH="$HOME/.local/bin:$PATH";; esac
 
-nixre --version && nixre --help
+# or system-wide (all users / agents, no shell-rc changes):
+# sudo install -m 755 ~/.local/bin/nixre /usr/local/bin/nixre
+
+# verify from a fresh shell, from another directory
+cd / && nixre --version && nixre --help
 ```
 
 Alternatives:

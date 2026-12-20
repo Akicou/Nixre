@@ -4,16 +4,19 @@
 the same JSON API described in [deploy-api.md](deploy-api.md). It reads and
 writes with a personal access token; nothing needs a browser.
 
-Install — one file, Node 18+ (built-in fetch), no npm, no build:
+Install — one file, Node 18+ (built-in fetch), no npm, no build. Put it **on
+PATH** (e.g. `~/.local/bin` or `/usr/local/bin`) so `nixre` is globally
+available from any directory / later session — not in the current directory:
 
 ```bash
 node --version                                   # must be v18+
 mkdir -p ~/.local/bin
 curl -fsSL https://nixre.dev/nixre.mjs -o ~/.local/bin/nixre
 chmod +x ~/.local/bin/nixre
-# make sure ~/.local/bin is on PATH (idempotent):
+# make sure ~/.local/bin is on PATH (idempotent; add ~/.zshrc / ~/.profile if used):
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc; export PATH="$HOME/.local/bin:$PATH";; esac
-nixre --version && nixre --help
+# system-wide alternative: sudo install -m 755 ~/.local/bin/nixre /usr/local/bin/nixre
+cd / && nixre --version && nixre --help         # verify from a fresh shell, elsewhere
 ```
 
 Alternatives: `wget -qO …`; from the repo
