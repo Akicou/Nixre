@@ -13,6 +13,7 @@ A self-hosted **Git forge** that also runs an **AI engineering assistant** and a
 - **AI assistant** ("Nixre Assistant"): an agentic copilot that reads files, searches code, runs shell in a sandboxed clone of the target repo, and chats in Ask/Plan/Agent/Debug modes.
 - **Actions, issues, security scan**: built-in CI/CD runner (`.nixre/workflows`), per-repo issues, and a scheduled self-scan that files issues for CVEs in running deployments.
 - **Deployments**: turn any repo subdirectory into a Docker service (you bring the Dockerfile). Per-service env vars, limits, custom domains, blue/green releases, SSE logs.
+- **CLI** (`nixre`, single-file Node, no deps): repos/spaces + the whole deployment lifecycle from a terminal — `curl -fsSL https://nixre.dev/nixre.mjs -o ~/.local/bin/nixre && chmod +x ~/.local/bin/nixre`, then `nixre login --url https://git.<your-domain>`. Full command map: [references/cli.md](references/cli.md).
 
 ## Identifying your instance's values
 
@@ -55,6 +56,7 @@ systemctl --user status cloudflared-<name>    # tunnel up?
 - **Repos / spaces / PRs / issues / Actions / webhooks** — [references/forge.md](references/forge.md)
 - **Deployments** (services, env vars, domains, auto-DNS, TLS gate) — [references/deployments.md](references/deployments.md)
 - **Deployment API for agents** (create a service, deploy, read a failed build log — no browser) — [references/deploy-api.md](references/deploy-api.md)
+- **CLI (`nixre`)** — install, auth, command map, typical flows — [references/cli.md](references/cli.md)
 - **AI assistant** (providers, models, enabled/disabled, sandbox) — [references/ai-assistant.md](references/ai-assistant.md)
 - **Admin & servers** (users, registration, security scan, backups, logs, managed updates) — [references/administration.md](references/administration.md)
 - **Troubleshooting** (bug patterns, stale cache, TLS, tunnels) — [references/troubleshooting.md](references/troubleshooting.md)

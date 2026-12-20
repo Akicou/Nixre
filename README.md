@@ -276,6 +276,25 @@ App containers are never port-published. They sit on core's docker network behin
 | `TUNNEL_METRICS_URL` | — | cloudflared metrics endpoint; enables tunnel health sampling |
 | `TUNNEL_PROBE_MS` | `30s` | Tunnel health sampling interval |
 
+## CLI (`nixre`)
+
+[`cli/`](cli/README.md) is a single-file, zero-dependency Node (18+) CLI that drives
+the same API the UI uses — repos/spaces and the whole deployment lifecycle.
+
+```bash
+curl -fsSL https://nixre.dev/nixre.mjs -o ~/.local/bin/nixre && chmod +x ~/.local/bin/nixre
+nixre login --url https://git.example.com        # PAT (nxp_…), or NIXRE_TOKEN / NIXRE_URL
+nixre deploy ls                                  # all services
+nixre deploy create Lyan/myapp web --port 3000 --env-file .env --deploy
+nixre deploy logs Lyan/myapp web --deployment failed --stream all --tail 80
+nixre deploy env set Lyan/myapp web KEY=val --rm-env OLD   # partial merge, other secrets untouched
+nixre deploy run Lyan/myapp web                  # trigger + follow SSE until live/failed
+nixre deploy domain add Lyan/myapp web app.example.com --kind tunnel
+```
+
+Full command list in [`cli/README.md`](cli/README.md); API → CLI mapping in
+[`skills/nixre/references/cli.md`](skills/nixre/references/cli.md).
+
 ## Actions (CI/CD)
 
 Put a workflow in `.nixre/workflows/ci.yml` and push:
@@ -362,9 +381,11 @@ Nixre architecture (no external forge)
 ### Running tests
 
 ```bash
-cd ui
-npm install
-npm test
+npm test                # backend + ui + cli
+# or individually:
+cd backend && npm test
+cd ui && npm test
+cd cli && npm test      # mock-API tests, no network needed
 ```
 
 ### API surface

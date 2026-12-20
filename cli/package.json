@@ -1,0 +1,16 @@
+{
+  "name": "nixre-cli",
+  "version": "0.1.0",
+  "description": "CLI for Nixre — a self-hosted Git forge + deploy platform",
+  "type": "module",
+  "bin": {
+    "nixre": "./nixre.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test nixre.test.mjs"
+  },
+  "license": "MIT"
+}
