@@ -14,7 +14,7 @@
 import express from 'express';
 import { migrate } from './db/migrate.js';
 import { pool as sharedPool } from './db/pool.js';
-import { resolveBearer } from './lib/auth.js';
+import { resolveBearer, agentApiAllowed, AGENT_API_SCOPE } from './lib/auth.js';
 import { authRoutes, adminRoutes } from './routes/auth.js';
 import { updateRoutes } from './routes/updates.js';
 import { updateMaintenance } from './lib/instanceUpdater.js';
@@ -61,6 +61,10 @@ export function createApp({ pool = sharedPool, authenticate: authenticateOverrid
         try {
           const resolved = await resolveBearer(pool, auth.slice('Bearer '.length));
           if (resolved) {
+            if (resolved.scope === AGENT_API_SCOPE && !agentApiAllowed(req.method, req.path)) {
+              res.status(403).json({ message: 'This route is not available to the assistant sandbox token' });
+              return;
+            }
             req.auth = resolved;
             next();
             return;

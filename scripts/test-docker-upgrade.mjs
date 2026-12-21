@@ -180,6 +180,7 @@ try {
   pass(`all ${expectedMigrations.length} migrations applied to real Postgres`);
   console.log('Building the unchanged sandbox Dockerfile (includes Chromium)...');
   inner(['build', '-t', 'nixre-upgrade-sandbox:test', '/check/backend/agent-sandbox']);
+  assert.match(inner(['run', '--rm', '--network', 'none', 'nixre-upgrade-sandbox:test', 'nixre', '--version']).text, /^nixre \d/);
   report.resources.sandboxImage = inner(['image', 'inspect', '-f', '{{.Id}}', 'nixre-upgrade-sandbox:test']).text;
   pass('actual sandbox Dockerfile build');
   inner(['run', '-d', '--name', 'check-web', '--network', `${prefix}-default`,

@@ -240,6 +240,18 @@ jobs:
           fi
           echo "llms.txt copies are in sync."
 
+      - name: sandbox nixre CLI copy is in sync
+        # The assistant sandbox image bakes in backend/agent-sandbox/nixre.mjs.
+        # It is a plain copy of cli/nixre.mjs so every builder (compose, this
+        # workflow, the host updater, the isolated upgrade check) works without
+        # named build contexts or buildx.
+        run: |
+          if ! cmp -s cli/nixre.mjs backend/agent-sandbox/nixre.mjs; then
+            echo "::error::backend/agent-sandbox/nixre.mjs differs from cli/nixre.mjs. Run: cp cli/nixre.mjs backend/agent-sandbox/nixre.mjs"
+            exit 1
+          fi
+          echo "sandbox nixre CLI copy is in sync."
+
       - name: No secrets committed
         run: |
           # .env must never be tracked (AGENTS.md rule 5).

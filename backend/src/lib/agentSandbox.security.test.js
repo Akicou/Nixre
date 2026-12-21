@@ -327,7 +327,9 @@ test('fresh authorization rejects revoked access and blocked users, stops sandbo
   assert.equal(created.length, 0);
   assert.equal(scripts.length, 0);
   assert.deepEqual(stopped, ['old', 'old']);
-  assert.ok(state.queries.some(q => q.sql.startsWith('DELETE FROM tokens') && q.params[0] === `agent-sbx-${hash}`));
+  // Both sandbox tokens die together: the git push PAT and the nixre CLI's agent_api PAT.
+  assert.ok(state.queries.some(q => q.sql.startsWith('DELETE FROM tokens') && Array.isArray(q.params[0]) &&
+    q.params[0].includes(`agent-sbx-${hash}`) && q.params[0].includes(`agent-api-${hash}`)));
 });
 
 test('empty network selection fails closed and stops existing sandbox', async () => {
@@ -369,4 +371,25 @@ test('git identity, credentials and file paths quote shell metacharacters litera
   assert.equal(execFileSync(bash, ['-c', tokenLine.replace(/ > \/workspace\/\.github-token$/, '')], { encoding: 'utf8' }), literal);
   const target = scripts.at(-1)[2].split('\n').find(line => line.startsWith('base64 -d > ')).slice('base64 -d > '.length);
   assert.equal(execFileSync(bash, ['-c', `printf '%s' ${target}`], { encoding: 'utf8' }), `/workspace/repo/${literal}.txt`.replace(/\\/g, '/'));
+});
+
+test('sync pre-authenticates the nixre CLI with an agent_api token outside the checkout', async () => {
+  seedOld();
+  await writeFileInSandbox({ ...context, user: { uid: 'alice' }, filePath: 'file', content: 'x' });
+  const insert = state.queries.find(q => q.sql.startsWith('INSERT INTO tokens') && q.params[0] === `agent-api-${hash}`);
+  assert.ok(insert, 'an agent_api token is minted for the CLI');
+  assert.equal(insert.params[1], 'alice');
+  assert.equal(insert.params[5], 'agent_api');
+  // The git push token keeps its narrow scope; the two are distinct credentials.
+  const git = state.queries.find(q => q.sql.startsWith('INSERT INTO tokens') && q.params[0] === `agent-sbx-${hash}`);
+  assert.match(git.params[5], /^git_push:/);
+
+  const setup = scripts.find(cmd => cmd[2]?.includes('config user.name'))[2];
+  const line = setup.split('\n').find(l => l.endsWith('> /workspace/.nixre-cli.json'));
+  assert.ok(line, 'CLI config is written outside /workspace/repo');
+  const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : '/bin/bash';
+  const cfg = JSON.parse(execFileSync(bash, ['-c', line.replace(/ > \/workspace\/\.nixre-cli\.json$/, '')], { encoding: 'utf8' }));
+  assert.equal(cfg.url, 'http://nixre-core:3002');
+  assert.match(cfg.token, new RegExp(`^nxp_agent-api-${hash}_`));
+  assert.ok(setup.includes('chmod 600 /workspace/.nixre-cli.json'));
 });

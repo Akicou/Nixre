@@ -67,3 +67,20 @@ test('normal assistant command delegates only to its sandbox', async () => {
   assert.equal(state.calls.at(-1).userId, 'alice');
   assert.deepEqual(state.local, []);
 });
+
+test('Plan mode blocks mutating nixre CLI verbs but allows reads', async () => {
+  const plan = { ...context, mode: 'plan' };
+  for (const command of [
+    'nixre deploy run acme/app web', 'nixre deploy create acme/app web --port 3000',
+    'nixre deploy env set acme/app web A=1', 'nixre deploy rollback acme/app web',
+    'nixre deploy domain add acme/app web app.example.test', 'nixre deploy rm acme/app web --yes',
+    'nixre repo create acme/new', 'nixre login --url x --token y',
+  ]) {
+    await assert.rejects(runCommand('team', 'repo', { command }, {}, plan), /Plan mode is strictly read-only/, command);
+  }
+  state.calls.length = 0;
+  for (const command of ['nixre deploy ls', 'nixre deploy show acme/app web', 'nixre deploy logs acme/app web --tail 50', 'nixre whoami']) {
+    await runCommand('team', 'repo', { command }, {}, plan);
+  }
+  assert.equal(state.calls.length, 4);
+});
