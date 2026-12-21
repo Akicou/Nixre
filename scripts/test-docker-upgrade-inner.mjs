@@ -320,7 +320,7 @@ try {
   assert.equal(upgraded.Mounts.find(m => m.Destination === '/workspace').Name, volume);
   assert.equal(upgraded.Mounts.length, 2);
   assert.ok(upgraded.Mounts.some(m => m.Destination === '/data/repos/owner/private.git' && !m.RW));
-  assert.equal(upgraded.Config.Labels['nixre.sandbox.policy'], '2');
+  assert.equal(upgraded.Config.Labels['nixre.sandbox.policy'], '3');
   assert.equal(upgraded.HostConfig.Privileged, false);
   assert.deepEqual(upgraded.HostConfig.CapDrop, ['ALL']);
   assert.equal((await exec(current, ['test', '!', '-e', '/data/repos/owner/other.git/HEAD'])).code, 0, 'replacement cannot read sibling repo');
@@ -334,6 +334,19 @@ try {
   const quote = s => `'${s.replaceAll("'", "'\\''")}'`;
   const cmd = `printf '%s\\n' ${quote(literal)}`;
   assert.equal((await sandbox.runCommandInSandbox({ ...args, command: cmd })).output, `exit code: 0\n${literal}`);
+  // The baked-in `nixre` CLI is pre-authenticated against real core with the
+  // sandbox's agent_api token: no login step, never admin, fenced routes 403.
+  const body = out => out.replace(/^exit code: \d+\n/, '');
+  const whoami = await sandbox.runCommandInSandbox({ ...args, command: 'cd / && nixre whoami --json' });
+  assert.match(whoami.output, /^exit code: 0\n/, whoami.output);
+  const me = JSON.parse(body(whoami.output));
+  assert.equal(me.uid, 'owner');
+  assert.equal(me.admin, false, 'agent_api token is never admin');
+  const fenced = await sandbox.runCommandInSandbox({ ...args, command:
+    `node -e 'const c=require(process.env.NIXRE_CONFIG);fetch(c.url+"/api/v1/user/tokens",{headers:{authorization:"Bearer "+c.token}}).then(r=>console.log(r.status))'` });
+  assert.equal(body(fenced.output).trim(), '403', fenced.output);
+  assert.equal((await exec(current, ['stat', '-c', '%a', '/workspace/.nixre-cli.json'])).output.trim(), '600');
+  pass('sandbox nixre CLI: preinstalled, pre-authenticated (whoami as owner, admin stripped), credential routes 403');
   await current.stop({ t: 2 });
   assert.equal((await sandbox.runCommandInSandbox({ ...args, command: cmd })).output, `exit code: 0\n${literal}`);
   assert.equal((await current.inspect()).Id, upgraded.Id, 'compliant stopped container restarted, not recreated');
@@ -344,7 +357,7 @@ try {
   await pool.query("UPDATE users SET blocked=true WHERE uid='owner'");
   await assert.rejects(sandbox.runCommandInSandbox({ ...args, command: 'touch /workspace/BAD' }));
   assert.equal((await current.inspect()).State.Running, false);
-  assert.equal((await pool.query('SELECT count(*)::int AS n FROM tokens WHERE id=$1', [`agent-sbx-${hash}`])).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM tokens WHERE id = ANY($1::text[])', [[`agent-sbx-${hash}`, `agent-api-${hash}`]])).rows[0].n, 0);
   pass('sandbox mismatched identity denied; freshly blocked user stops container and revokes sandbox PAT');
 } finally {
   await pool.end();
