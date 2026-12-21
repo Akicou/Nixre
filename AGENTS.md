@@ -82,8 +82,8 @@ Tests passing is not proof the thing looks or works right. Human must see it.
 - Say in the PR which screenshot or video proves which claim.
 
 ### If change the `nixre` CLI (`cli/nixre.mjs`)
-- The assistant sandbox image BAKES IN the CLI (`COPY --from=cli`, named build context `cli=./cli`). Rebuild it: `docker compose build nixre-agent-sandbox`. Old sandboxes keep the old CLI until recreated.
-- FOUR places build that image and ALL need the `cli` context: `docker-compose.yml` (`additional_contexts`), `.github/workflows/ci.yml` (`build-contexts`), `scripts/updater/driver.mjs` (`--build-context`), `scripts/test-docker-upgrade.mjs` (`--build-context` + copy `cli/nixre.mjs` into its allowlisted context). Add one, add all. `backend/src/test/sandboxBuildContexts.test.js` fails if one is missing. Forgetting it = `failed to resolve source metadata for docker.io/library/cli`.
+- The assistant sandbox image BAKES IN the CLI from `backend/agent-sandbox/nixre.mjs`, a byte-identical COPY of `cli/nixre.mjs`. After editing the CLI: `cp cli/nixre.mjs backend/agent-sandbox/nixre.mjs`. CI (hygiene) and `backend/src/test/sandboxCliCopy.test.js` fail if they differ. Then rebuild: `docker compose build nixre-agent-sandbox`. Old sandboxes keep the old CLI until recreated.
+- Why a copy and not a named build context (`COPY --from=cli`): four things build that image (compose, CI, the host updater, the isolated upgrade check), and the updater/check run a docker CLI without buildx, where `--build-context` does not exist (exit 125). A plain context works with every builder. Don't "clean it up" back into a named context.
 - The assistant is told how to use it in `backend/src/lib/assistantModes.js` (`NIXRE_CLI` block). New command? Update that block + `skills/nixre/references/cli.md`.
 - Sandbox CLI token is scope `agent_api`, fenced by `agentApiAllowed` in `backend/src/lib/auth.js` (allowlist). New API route the agent should use outside `/spaces` and `/repos`? Add it there ON PURPOSE, with a test in `backend/src/test/agentApiScope.test.js`. Never widen it to credential/admin/AI routes.
 

@@ -64,9 +64,6 @@ try {
   for (const name of ['Dockerfile', 'package.json', 'package-lock.json', 'entrypoint.sh', 'src', 'agent-sandbox']) {
     cpSync(path.join(root, 'backend', name), path.join(context, 'backend', name), { recursive: true });
   }
-  // The sandbox image bakes in the `nixre` CLI via the named `cli` build context.
-  mkdirSync(path.join(context, 'cli'), { recursive: true });
-  cpSync(path.join(root, 'cli', 'nixre.mjs'), path.join(context, 'cli', 'nixre.mjs'));
   cpSync(path.join(root, 'ui', 'dist'), path.join(context, 'dist'), { recursive: true });
   cpSync(path.join(root, 'Caddyfile'), path.join(context, 'Caddyfile'));
   cpSync(path.join(root, 'scripts', 'test-docker-upgrade-inner.mjs'), path.join(context, 'checks.mjs'));
@@ -182,7 +179,7 @@ try {
   assert.deepEqual(appliedMigrations, expectedMigrations, 'every bundled migration is applied exactly once');
   pass(`all ${expectedMigrations.length} migrations applied to real Postgres`);
   console.log('Building the unchanged sandbox Dockerfile (includes Chromium)...');
-  inner(['build', '-t', 'nixre-upgrade-sandbox:test', '--build-context', 'cli=/check/cli', '/check/backend/agent-sandbox']);
+  inner(['build', '-t', 'nixre-upgrade-sandbox:test', '/check/backend/agent-sandbox']);
   assert.match(inner(['run', '--rm', '--network', 'none', 'nixre-upgrade-sandbox:test', 'nixre', '--version']).text, /^nixre \d/);
   report.resources.sandboxImage = inner(['image', 'inspect', '-f', '{{.Id}}', 'nixre-upgrade-sandbox:test']).text;
   pass('actual sandbox Dockerfile build');

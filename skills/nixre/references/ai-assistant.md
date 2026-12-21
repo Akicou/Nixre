@@ -47,8 +47,8 @@ The assistant can work on:
 ## `nixre` CLI inside the sandbox (pre-authenticated)
 
 The sandbox image ships the `nixre` CLI at `/usr/local/bin/nixre`, baked from
-this repo's `cli/nixre.mjs` at image build time (so it matches the running
-backend). Agent and Debug mode prompts carry a `<nixre_cli>` block telling the
+`backend/agent-sandbox/nixre.mjs` (a CI-enforced copy of `cli/nixre.mjs`) at
+image build time, so it matches the running backend. Agent and Debug mode prompts carry a `<nixre_cli>` block telling the
 assistant it is there, already logged in, and what it may not do.
 
 - **Auth:** when a sandbox starts, core mints a second short-lived PAT with
