@@ -2,6 +2,7 @@ import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
+import { CommandPalette } from './components/CommandPalette';
 import { Dashboard } from './pages/Dashboard';
 import { RepoView } from './pages/RepoView';
 import { NewRepo } from './pages/NewRepo';
@@ -75,12 +76,28 @@ const AppShell: React.FC<{
   setCurrentUser: (u: User | null) => void;
 }> = ({ currentUser, onLogout, setCurrentUser }) => {
   const location = useLocation();
+  const [paletteOpen, setPaletteOpen] = useState(false);
   // Agent workspace is an immersive surface — no site footer, main fills the viewport.
   const immersive = location.pathname === '/agent';
 
+  useEffect(() => {
+    const onOpen = () => setPaletteOpen(true);
+    window.addEventListener('nixre:open-palette', onOpen);
+    return () => window.removeEventListener('nixre:open-palette', onOpen);
+  }, []);
+
   return (
     <div className="min-h-screen bg-surface-base flex flex-col font-sans overflow-x-clip max-w-[100vw]">
-      <Navbar currentUser={currentUser} onLogout={onLogout} />
+      <Navbar
+        currentUser={currentUser}
+        onLogout={onLogout}
+        onOpenSearch={() => setPaletteOpen(true)}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        currentUser={currentUser}
+      />
 
       <main className={immersive ? 'flex-1 min-h-0 min-w-0 overflow-hidden' : 'flex-1 min-w-0 overflow-x-clip'}>
         {/* Without a boundary a single render error anywhere below unmounts the

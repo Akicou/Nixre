@@ -12,10 +12,12 @@ import {
   Plus,
   ChevronDown,
   Sparkles,
+  Search,
   User as UserIcon
 } from 'lucide-react';
 import { api, User, Space } from '../lib/api';
 import { currentSpaceFromPathname } from '../lib/repoPath';
+import { isMacPlatform } from '../lib/commandPalette';
 import { useOutsideClick } from '../lib/useOutsideClick';
 import { isPluginLive } from '../lib/pluginPreferences';
 import { BrandMark } from './BrandMark';
@@ -25,9 +27,10 @@ import { withThemeWave } from '../lib/themeTransition';
 interface NavbarProps {
   currentUser: User | null;
   onLogout: () => void;
+  onOpenSearch?: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ currentUser, onLogout }) => {
+export const Navbar: React.FC<NavbarProps> = ({ currentUser, onLogout, onOpenSearch }) => {
   const location = useLocation();
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [isDark, setIsDark] = useState(true);
@@ -64,7 +67,19 @@ export const Navbar: React.FC<NavbarProps> = ({ currentUser, onLogout }) => {
     const savedTheme = localStorage.getItem('nixre_theme') || 'dark';
     setIsDark(savedTheme === 'dark');
     document.documentElement.setAttribute('data-theme', savedTheme);
+    const onThemeChange = (ev: Event) => {
+      const next = (ev as CustomEvent<string>).detail;
+      if (next === 'dark' || next === 'light') setIsDark(next === 'dark');
+    };
+    window.addEventListener('nixre:theme-change', onThemeChange);
+    return () => window.removeEventListener('nixre:theme-change', onThemeChange);
   }, []);
+
+  const isMac = isMacPlatform();
+  const handleOpenSearch = () => {
+    if (onOpenSearch) onOpenSearch();
+    else window.dispatchEvent(new CustomEvent('nixre:open-palette'));
+  };
 
   return (
     <header className="border-b border-border-subtle bg-surface-canvas/90 backdrop-blur sticky top-0 z-50 overflow-x-clip">
@@ -134,6 +149,31 @@ export const Navbar: React.FC<NavbarProps> = ({ currentUser, onLogout }) => {
 
         {/* Right Actions */}
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          {/* Ctrl+K Command Palette Trigger */}
+          <button
+            type="button"
+            onClick={handleOpenSearch}
+            aria-label="Open command palette (Ctrl+K)"
+            title={`Search & commands (${isMac ? '⌘K' : 'Ctrl+K'})`}
+            className="cmdk-trigger hidden md:flex items-center gap-2 w-48 lg:w-64 px-2.5 py-1.5 rounded-md bg-surface-base border border-border-subtle text-xs text-txt-tertiary hover:text-txt-primary transition group"
+          >
+            <Search className="w-3.5 h-3.5 text-txt-tertiary group-hover:text-txt-brand transition shrink-0" />
+            <span className="flex-1 text-left truncate">Search or jump…</span>
+            <span className="flex items-center gap-0.5 shrink-0">
+              <kbd className="cmdk-kbd">{isMac ? '⌘' : 'Ctrl'}</kbd>
+              <kbd className="cmdk-kbd">K</kbd>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenSearch}
+            aria-label="Open command palette"
+            title={`Search & commands (${isMac ? '⌘K' : 'Ctrl+K'})`}
+            className="md:hidden min-h-10 min-w-10 flex items-center justify-center rounded-md border border-border-subtle bg-surface-base text-txt-secondary hover:text-txt-primary hover:border-border-mid transition"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
           {currentUser ? (
             <>
               {/* Agentic engineering workspace — only when the assistant plugin is live */}
