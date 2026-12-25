@@ -1381,6 +1381,95 @@ class ApiClient {
   listFiles(repoRef: string, ref: string): Promise<{ ref: string; truncated: boolean; files: string[] }> {
     return this.request(`/repos/${repoRef}/+/files?git_ref=${encodeURIComponent(ref)}`);
   }
+
+  search(
+    q: string,
+    opts: { repo?: string; limit?: number; signal?: AbortSignal } = {},
+  ): Promise<GlobalSearchResponse> {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (opts.repo) params.set('repo', opts.repo);
+    if (opts.limit != null) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<GlobalSearchResponse>(`/search${qs ? `?${qs}` : ''}`, {
+      signal: opts.signal,
+    });
+  }
+}
+
+export interface SearchRepoHit {
+  id: number;
+  space_uid: string;
+  uid: string;
+  path: string;
+  description: string;
+  is_public: boolean;
+  default_branch: string;
+  stars: number;
+  num_open_pulls: number;
+  updated: number;
+}
+
+export interface SearchSpaceHit {
+  uid: string;
+  description: string;
+  is_public: boolean;
+  is_personal: boolean;
+  avatar_url: string;
+  updated: number;
+}
+
+export interface SearchIssueHit {
+  number: number;
+  repo_path: string;
+  title: string;
+  snippet: string;
+  state: 'open' | 'closed';
+  labels: string[];
+  source: 'user' | 'security-scan' | 'agent';
+  author_uid: string;
+  updated: number;
+}
+
+export interface SearchPullHit {
+  number: number;
+  repo_path: string;
+  title: string;
+  snippet: string;
+  state: 'open' | 'merged' | 'closed';
+  is_draft: boolean;
+  source_branch: string;
+  target_branch: string;
+  author_uid: string;
+  updated: number;
+}
+
+export interface SearchDeploymentHit {
+  id: number;
+  name: string;
+  repo_path: string;
+  branch: string;
+  status: 'idle' | 'deploying' | 'running' | 'stopped' | 'failed';
+  desired_state: 'running' | 'stopped';
+  container_port: number;
+  domains: string[];
+  updated: number;
+}
+
+export interface SearchUserHit {
+  uid: string;
+  display_name: string;
+  avatar_url: string;
+}
+
+export interface GlobalSearchResponse {
+  query: string;
+  repos: SearchRepoHit[];
+  spaces: SearchSpaceHit[];
+  issues: SearchIssueHit[];
+  pulls: SearchPullHit[];
+  deployments: SearchDeploymentHit[];
+  users: SearchUserHit[];
 }
 
 export interface WorkflowInput {

@@ -469,3 +469,136 @@
 @media (prefers-reduced-motion: reduce) {
   [data-marquee-active] > span { animation: none !important; }
 }
+
+/* Ctrl+K Command Palette — instrument-grade cockpit overlay. */
+@keyframes cmdk-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes cmdk-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes cmdk-beam-sweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.cmdk-backdrop {
+  animation: cmdk-backdrop-in 150ms ease-out both;
+  background: radial-gradient(
+    ellipse 80% 55% at 50% 18%,
+    rgba(22, 95, 204, 0.14),
+    rgba(0, 6, 15, 0.68) 70%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+:root:not([data-theme="dark"]) .cmdk-backdrop {
+  background: radial-gradient(
+    ellipse 80% 55% at 50% 18%,
+    rgba(22, 95, 204, 0.08),
+    rgba(11, 13, 18, 0.38) 70%
+  );
+}
+
+.cmdk-panel {
+  animation: cmdk-panel-in 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  box-shadow:
+    0 0 0 1px var(--color-border-mid),
+    0 24px 64px -12px rgba(0, 0, 0, 0.65),
+    0 0 42px -14px rgba(28, 119, 255, 0.28);
+}
+:root:not([data-theme="dark"]) .cmdk-panel {
+  box-shadow:
+    0 0 0 1px var(--color-border-mid),
+    0 24px 54px -12px rgba(11, 13, 18, 0.22),
+    0 0 32px -12px rgba(22, 95, 204, 0.14);
+}
+
+.cmdk-beam {
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-accent-blue-500) 28%,
+    var(--color-accent-cyan-400) 50%,
+    var(--color-accent-blue-500) 72%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  background-position: 50% 0;
+  opacity: 0.72;
+  transition: opacity 200ms ease;
+}
+.cmdk-beam[data-loading="true"] {
+  opacity: 1;
+  animation: cmdk-beam-sweep 1.25s linear infinite;
+}
+
+.cmdk-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.32rem;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 500;
+  border-radius: 4px;
+  color: var(--color-text-tertiary);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-mid);
+  box-shadow: inset 0 -1px 0 var(--color-border-strong);
+}
+
+.cmdk-trigger {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.cmdk-trigger:hover {
+  border-color: rgba(var(--color-brand-bg-rgb, 22 95 204), 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 3px rgba(var(--color-brand-bg-rgb, 22 95 204), 0.12);
+}
+.cmdk-trigger:hover .cmdk-kbd {
+  color: var(--color-text-brand);
+  border-color: rgba(var(--color-brand-bg-rgb, 22 95 204), 0.45);
+}
+
+.cmdk-row {
+  position: relative;
+}
+.cmdk-row[data-active="true"] {
+  background: linear-gradient(
+    90deg,
+    rgba(var(--color-brand-bg-rgb, 22 95 204), 0.14) 0%,
+    rgba(var(--color-brand-bg-rgb, 22 95 204), 0.05) 100%
+  );
+}
+.cmdk-row[data-active="true"]::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--color-accent-blue-500);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmdk-backdrop,
+  .cmdk-panel,
+  .cmdk-beam[data-loading="true"] {
+    animation: none;
+  }
+}
