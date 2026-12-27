@@ -91,6 +91,12 @@ export function internalRoutes(pool, authenticate) {
       res.status(400).json({ message: 'space, repo and a branch or tag ref are required' });
       return;
     }
+    // Drives the "Recently updated" sort. Best-effort, never fails the push.
+    try {
+      await pool.query('UPDATE repos SET updated = $3 WHERE space_uid = $1 AND uid = $2', [String(space), String(repo), Date.now()]);
+    } catch (err) {
+      console.error('repo updated-time write failed:', err.message);
+    }
     let deliveries = 0;
     if (branch) {
       try {

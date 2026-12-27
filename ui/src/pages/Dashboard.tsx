@@ -22,13 +22,22 @@ interface DashboardProps {
 
 type Tab = 'activity' | 'repos';
 
+const SORTS = {
+  updated: { label: 'Recently updated', compare: (a: Repository, b: Repository) => b.updated - a.updated },
+  newest: { label: 'Newest', compare: (a: Repository, b: Repository) => b.created - a.created },
+  oldest: { label: 'Oldest', compare: (a: Repository, b: Repository) => a.created - b.created },
+  name: { label: 'Name', compare: () => 0 },
+  stars: { label: 'Most starred', compare: (a: Repository, b: Repository) => (b.stars ?? 0) - (a.stars ?? 0) },
+};
+type Sort = keyof typeof SORTS;
+
 export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   // Guests land on an explore view, where the most-starred repos lead.
-  const [sort, setSort] = useState<'name' | 'stars'>(user ? 'name' : 'stars');
+  const [sort, setSort] = useState<Sort>(user ? 'name' : 'stars');
   const [feed, setFeed] = useState<ActivityFeed | null>(null);
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState(false);
@@ -71,7 +80,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
   const quickStartRepoPath = repos[0]?.path || 'your-space/your-repo';
 
   const filteredRepos = [...repos]
-    .sort((a, b) => (sort === 'stars' ? (b.stars ?? 0) - (a.stars ?? 0) : 0) || a.path.localeCompare(b.path))
+    .sort((a, b) => SORTS[sort].compare(a, b) || a.path.localeCompare(b.path))
     .filter(r =>
     r.uid.toLowerCase().includes(search.toLowerCase()) || 
     (r.description && r.description.toLowerCase().includes(search.toLowerCase())) ||
@@ -135,11 +144,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
           <select
             aria-label="Sort repositories"
             value={sort}
-            onChange={e => setSort(e.target.value as 'name' | 'stars')}
+            onChange={e => setSort(e.target.value as Sort)}
             className="rounded-md border border-border-subtle bg-surface-canvas px-2 text-sm text-txt-primary"
           >
-            <option value="name">Name</option>
-            <option value="stars">Most starred</option>
+            {Object.entries(SORTS).map(([value, { label }]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
           </select>
           </div>
 
