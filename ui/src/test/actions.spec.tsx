@@ -278,6 +278,27 @@ describe('Stars and downloads', () => {
     expect(api.downloadArchive).toHaveBeenCalledWith('acme/website', 'feature/x', 'zip');
   });
 
+  it('sorts repositories by updated and created time', async () => {
+    api.listSpaces.mockResolvedValue([]);
+    api.listRepos.mockResolvedValue([
+      { ...repo, id: 1, uid: 'a', path: 'acme/a', created: 1, updated: 9 },
+      { ...repo, id: 2, uid: 'b', path: 'acme/b', created: 2, updated: 3 },
+    ]);
+    render(
+      <MemoryRouter>
+        <Dashboard user={null} />
+      </MemoryRouter>,
+    );
+    await screen.findAllByRole('link', { name: /^acme\// });
+    const order = (value: string) => {
+      fireEvent.change(screen.getByLabelText('Sort repositories'), { target: { value } });
+      return screen.getAllByRole('link', { name: /^acme\// }).map(l => l.textContent);
+    };
+    expect(order('updated')).toEqual(['acme/a', 'acme/b']);
+    expect(order('newest')).toEqual(['acme/b', 'acme/a']);
+    expect(order('oldest')).toEqual(['acme/a', 'acme/b']);
+  });
+
   it('sorts the guest home page by stars', async () => {
     api.listSpaces.mockResolvedValue([]);
     api.listRepos.mockResolvedValue([
