@@ -8,7 +8,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseEnvText, extractGlobals } from './nixre.mjs';
+import { parseEnvText, extractGlobals, detectRepoFromGit, parseRepoRemote } from './nixre.mjs';
+import { execFileSync } from 'node:child_process';
 
 const CLI = fileURLToPath(new URL('./nixre.mjs', import.meta.url));
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'nixre-cli-test-'));
@@ -193,4 +194,26 @@ test('config show reads the config file and masks the token', async () => {
   const r = await run(['config'], { env: { NIXRE_TOKEN: '' }, config: { url: baseUrl, token: 'nxp_abcdef123456' } });
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /nxp_abc…3456/);
+});
+
+test('parseRepoRemote reads https, ssh and scp-style remotes', async () => {
+  assert.deepEqual(parseRepoRemote('https://git.example.test/git/acme/app.git'), { space: 'acme', repo: 'app' });
+  assert.deepEqual(parseRepoRemote('ssh://git@git.example.test:3022/acme/app.git'), { space: 'acme', repo: 'app' });
+  assert.deepEqual(parseRepoRemote('git@git.example.test:acme/app.git'), { space: 'acme', repo: 'app' });
+  assert.equal(parseRepoRemote('/data/repos/acme/app.git'), null);
+  assert.equal(parseRepoRemote(''), null);
+});
+
+test('detectRepoFromGit falls back to the push URL (assistant sandbox layout)', async () => {
+  // The sandbox clones from a local bare repo but pushes to core's smart-HTTP URL.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nixre-cli-detect-'));
+  try {
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', '/data/repos/acme/app.git']);
+    assert.equal(detectRepoFromGit(dir), null);
+    execFileSync('git', ['-C', dir, 'remote', 'set-url', '--push', 'origin', 'http://nixre-core:3002/git/acme/app.git']);
+    assert.deepEqual(detectRepoFromGit(dir), { space: 'acme', repo: 'app' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

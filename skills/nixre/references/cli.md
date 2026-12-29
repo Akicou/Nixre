@@ -47,6 +47,15 @@ Plain `nixre login --url …` prompts for the token (hidden input).
 | Environment | `NIXRE_URL` | `NIXRE_TOKEN` |
 | Config file (`~/.config/nixre/config.json`, 0600; `NIXRE_CONFIG` overrides) | `url` | `token` |
 
+## Inside the Nixre Assistant sandbox
+
+You don't need to install or log in there. The sandbox image has `nixre` on
+PATH and core pre-authenticates it with a restricted `agent_api` token
+(`NIXRE_CONFIG=/workspace/.nixre-cli.json`). That token is never admin and
+can't reveal env values or touch credentials, membership or webhooks. See
+`ai-assistant.md`. Inside the sandbox clone, `<space>/<repo>` is inferred
+from the push URL.
+
 ## Command map (API path → CLI)
 
 | API call | CLI |

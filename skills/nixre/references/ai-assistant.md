@@ -44,6 +44,41 @@ The assistant can work on:
 - The agent can **read files, search code, show images, run shell commands** in a clone of the target repo, and **search the web** — each gated by a **per-repo access profile**.
 - Sits on the dashboard and per-repo. Per-repo access profile is configured at **Plugins → Repository Access Profile** (or `mode='full'` form with a repo path).
 
+## `nixre` CLI inside the sandbox (pre-authenticated)
+
+The sandbox image ships the `nixre` CLI at `/usr/local/bin/nixre`, baked from
+`backend/agent-sandbox/nixre.mjs` (a CI-enforced copy of `cli/nixre.mjs`) at
+image build time, so it matches the running backend. Agent and Debug mode prompts carry a `<nixre_cli>` block telling the
+assistant it is there, already logged in, and what it may not do.
+
+- **Auth:** when a sandbox starts, core mints a second short-lived PAT with
+  scope `agent_api` (id `agent-api-<hash>`, next to the git push token
+  `agent-sbx-<hash>`) and writes `{url, token}` to `/workspace/.nixre-cli.json`
+  (0600, outside the repo checkout). `NIXRE_CONFIG` points there. The URL is
+  core on the internal network (`http://nixre-core:3002`).
+- **Lifetime:** both tokens use a TTL of idle + 15m, slide while the
+  conversation is active, are re-minted if they lapse while the container
+  keeps running, and are revoked when the sandbox goes idle or fails a
+  policy check.
+- **What `agent_api` can do:** it's an allowlist (`agentApiAllowed` in
+  `backend/src/lib/auth.js`): `GET /user`, `/user/memberships`, `/users/*`,
+  `/activity`, `/avatars/*`, `/deployments/overview`, plus everything under
+  `/spaces` and `/repos` (repos, PRs, issues, Actions, deployments, env
+  writes, domains).
+- **What it cannot do (403):** it's never admin, even for an admin user.
+  Blocked routes: `/user/tokens`, `/user/secrets`, emails, SSH keys, profile,
+  passkeys, conversations, prefs, `/admin/*`, `/ai/*` (no recursive agents),
+  `/internal/*`, reading deployment env values (`.../env/:key/reveal`),
+  space membership changes, webhook create/delete, repo deletion, and
+  space/repo settings PATCH (visibility). New routes outside `/spaces` and
+  `/repos` stay closed until they're added to the allowlist on purpose.
+- **Plan mode** also refuses the CLI's mutating verbs (`create`, `set`,
+  `run`, `redeploy`, `rollback`, `cancel`, `add`, `verify`, `dns`, `rm`,
+  `login`, `logout`).
+- **Admin side effect:** because the agent token is never admin, admin-only
+  deploy features (e.g. Cloudflare auto-DNS on `deploy domain add`) report
+  `manual` when the assistant runs them. Do those yourself in the UI.
+
 ## Common API endpoints
 
 `ai/providers`, `ai/providers/:id`, `ai/providers/:id/models`, `ai/profile`, `ai/chat`, `ai/tools`, `ai/jobs/:conversationId/events` (SSE), `.../queue`, `.../stop`, `ai/sandbox/touch`, `ai/github/repos`, `conversations`, `conversations/:id`.

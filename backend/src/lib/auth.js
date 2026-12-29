@@ -58,6 +58,56 @@ export function timingSafeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
+// --- AI sandbox API token ------------------------------------------------------
+//
+// Every assistant sandbox gets a short-lived PAT with this scope so the
+// preinstalled `nixre` CLI works out of the box. The agent reads untrusted
+// input (repo files, issues, web pages), so the token is deliberately weaker
+// than a normal PAT: an allowlist of forge routes, never admin, and nothing
+// that touches credentials, account settings, the AI routes (no recursive
+// agents) or secret values.
+export const AGENT_API_SCOPE = 'agent_api';
+
+const AGENT_API_READ = [
+  /^\/user$/,
+  /^\/user\/memberships$/,
+  /^\/users\/[^/]+(\/(contributions|goals))?$/,
+  /^\/activity$/,
+  /^\/avatars\//,
+  /^\/deployments\/overview$/,
+];
+const AGENT_API_FORGE = /^\/(spaces|repos)(\/|$)/;
+// Inside the forge allowlist, the agent still may not (Express routes are
+// case-insensitive, so these are too; trailing slashes are stripped first):
+//   - read encrypted deployment env values (they stay write-only for it),
+//   - add/change/remove space members (a prompt injection could invite an outsider),
+//   - create/delete webhooks (a persistent exfiltration hook outliving the sandbox),
+//   - delete a repo, or PATCH space/repo settings (visibility: private -> public).
+// Patterns use `.+` rather than `[^/]+` because the path is percent-decoded
+// first: a param holding %2F becomes extra segments here but still routes to
+// the same handler in Express. Over-matching only ever denies.
+const AGENT_API_DENY = [
+  { methods: null, re: /\/env\/.+\/reveal$/i },
+  { methods: ['POST', 'PUT', 'PATCH', 'DELETE'], re: /^\/spaces\/.+\/members(\/|$)/i },
+  { methods: ['POST', 'PUT', 'PATCH', 'DELETE'], re: /^\/repos\/.+\/\+\/webhooks(\/|$)/i },
+  { methods: ['DELETE', 'PATCH', 'PUT'], re: /^\/repos\/.+\/\+$/i },
+  { methods: ['DELETE', 'PATCH', 'PUT'], re: /^\/spaces\/[^/]+$/i },
+];
+
+// `path` is relative to /api/v1 (or /api/sync/v1), query string excluded.
+export function agentApiAllowed(method, path) {
+  let p;
+  try { p = decodeURIComponent(String(path || '')); } catch { return false; }
+  p = p.replace(/\/{2,}/g, '/');
+  if (p.length > 1) p = p.replace(/\/+$/, '');
+  if (p.split('/').some(seg => seg === '..' || seg === '.')) return false;
+  const m = String(method || '').toUpperCase();
+  if (AGENT_API_DENY.some(d => (!d.methods || d.methods.includes(m)) && d.re.test(p))) return false;
+  if (AGENT_API_FORGE.test(p)) return true;
+  if (m === 'GET' || m === 'HEAD') return AGENT_API_READ.some(re => re.test(p));
+  return false;
+}
+
 // --- validation --------------------------------------------------------------
 
 // Resolves an Authorization: Bearer token to { user, kind: 'session' | 'pat' }.
@@ -101,6 +151,12 @@ export async function resolveBearer(pool, token, { allowScope = null } = {}) {
     if (Number(row.expires_at) < Date.now()) return null;
     // Scoped tokens (e.g. git_push:<space>/<repo> minted for AI sandboxes)
     // are rejected on all API routes unless the caller explicitly allows that scope.
+    // The one exception is the AI sandbox's own API token (AGENT_API_SCOPE):
+    // it is accepted on ordinary API routes, but only as a de-privileged
+    // caller — admin is forced off and agentApiAllowed() fences the routes.
+    if (row.scope === AGENT_API_SCOPE && allowScope === null) {
+      return { kind: 'pat', scope: AGENT_API_SCOPE, user: { ...rowToUser(row), admin: false } };
+    }
     if (row.scope && row.scope !== allowScope) return null;
     return { kind: 'pat', user: rowToUser(row) };
   }
