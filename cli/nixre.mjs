@@ -170,6 +170,13 @@ function makeApi({ url, token, requireAuth = true }) {
       });
     }
     if (expect === 'text') return text;
+    // The UI's SPA fallback answers unknown paths with index.html + 200, so a
+    // wrong base URL (e.g. a trailing path segment) would otherwise "succeed".
+    if (json === undefined && /^\s*</.test(text)) {
+      throw new CliError(`${url} returned an HTML page instead of JSON for ${p}.`, {
+        hint: 'The URL must be the instance root (e.g. https://git.example.com, no path). Re-run `nixre login --url <root>`.',
+      });
+    }
     if (json === undefined) return text; // non-JSON 2xx
     return json;
   }
